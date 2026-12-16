@@ -162,6 +162,14 @@ Each entry's `t` names the chat class, and the classes differ in more than the l
 A group needs two or more people besides the account: inviting one friend gives a `DirectChat`, not a
 group.
 
+**A PlusChat room normally has no history to read.** One account's fourteen plus rooms were asked about in
+one session. `CHATINFO` answered all fourteen, and carried a last message for two of them; one answered
+inner `-401`, meaning the account is not in that room either (§6). `MCHATLOGS` from `sinces=0` returned
+nothing for all fourteen, and from `sinces=<the room's newest message id - 1>` it served that one message
+for two. So a plus room reliably offers what arrives while a session is open, and sometimes the one message
+`CHATINFO` carries — but not a history. Treat plus history as absent rather than as a verb the client got
+wrong, and note that a room the account has left answers `-401` here too.
+
 ## 7. Rooms, members, read markers
 
 `loco/roominfo.go`, `kknet/pump.go`.

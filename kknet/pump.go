@@ -14,9 +14,10 @@ package kknet
 //	             profile image URLs. This is what a Matrix room is created from.
 //	GETMEM         per chat: full member list with profiles. Ghost display names come from here.
 //	MCHATLOGS      history for DirectChat/MemoChat (returns everything after the given logId, with
-//	             eof). It returns nothing for PlusChat, even when that chat has messages - the
-//	             messages exist (LOGINLIST previews and CHATINFO.lastChatLog both show them), this
-//	             verb just does not serve them.
+//	             eof). For a PlusChat room it serves nothing from logId 0, and one message when asked
+//	             from just below that room's newest id - which worked for two of one account's
+//	             fourteen plus rooms. CHATINFO carries a last message for only some rooms too, and
+//             answers -401 for a room this account is not in.
 //	MSG/WRITE/...  pushes: the same chatLog documents, live.
 //	SYNCMODMSG     a message was edited: the push carries the whole new log, with the same logId and a
 //	             revision that counted the edits (loco.ParseModifiedChatLog).
@@ -661,8 +662,8 @@ func (c *Client) backfillChat(ctx context.Context, chatID int64, chatType string
 		}
 		since = last
 	}
-	// Plus chats: the history verb is empty, but CHATINFO carries the last message. Seeding one
-	// message is better than an empty room, and it is the only thing the server offers here.
+	// Plus chats: no history is served. CHATINFO carries a last message for some rooms, and that one
+	// message is the only thing the server offers, so seeding it beats leaving the room empty.
 	if count == 0 && strings.EqualFold(chatType, "PlusChat") {
 		if rd, err := c.room(ctx, chatID); err == nil && rd.summary.LastChatLog != nil {
 			if err := c.queueChatLog(ctx, *rd.summary.LastChatLog); err == nil {
