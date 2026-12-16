@@ -28,6 +28,15 @@ const noticeWithLinkJSON = `{"P":{"TP":"basic","ME":"배송이 완료되었습�
 const appActionCardJSON = `{"P":{"TP":"Feed","ME":"계정 확인","SID":"talkserver","DID":"http://katalk.account"},` +
 	`"C":{"BUL":[{"BU":{"T":"확인하기"},"L":{"LCA":"kakaotalk://account"}}]}}`
 
+// A measured search card that names two places: the article it is about, and the search page its header
+// and its button go to.
+const twoDestinationsJSON = `{"P":{"TP":"feed","ME":"#arcaea 검색","SID":"sharp","RF":"sharp_search",` +
+	`"DID":"https://wiki.example/w/Arcaea","L":{"LPC":"https://wiki.example/w/Arcaea"}},` +
+	`"C":{"HD":{"TD":{"T":"arcaea"},"L":{"LPC":"https://search.example/kakao?q=arcaea"}},` +
+	`"IMT":{"TD":{"T":"Arcaea - 위키","D":"웹문서"}},` +
+	`"THL":[{"TH":{"THU":"https://cdn.example/a.jpg","W":160,"H":80},"L":{"LPC":"https://wiki.example/w/Arcaea"}}],` +
+	`"BUL":[{"BU":{"T":"결과 더보기","SR":"both","TP":"more"},"L":{"LPC":"https://search.example/kakao?q=arcaea"}}]}}`
+
 func cardMessage(attachment string) loco.ChatLog {
 	return loco.ChatLog{Type: loco.MsgAlimtalk, Text: "#example 검색", Attachment: attachment}
 }
@@ -129,6 +138,34 @@ func TestTheCardSaysWhichCardItIs(t *testing.T) {
 	}
 	if img["size"] == nil {
 		t.Errorf("its size came with the card, so it is kept: %+v", img)
+	}
+}
+
+func TestTheThingACardIsAboutComesBeforeTheThingThatListedIt(t *testing.T) {
+	content, extra := channelContentOf(cardMessage(twoDestinationsJSON))
+	article := `<a href="https://wiki.example/w/Arcaea">Arcaea - 위키</a>`
+	search := `<a href="https://search.example/kakao?q=arcaea">결과 더보기</a>`
+	for _, want := range []string{article, search} {
+		if !strings.Contains(content.FormattedBody, want) {
+			t.Errorf("missing %s in %s", want, content.FormattedBody)
+		}
+		if !strings.Contains(content.Body, strings.SplitN(strings.SplitN(want, ">", 2)[1], "</a>", 2)[0]+": ") {
+			t.Errorf("a client that ignores HTML must get it too: %q", content.Body)
+		}
+	}
+	if strings.Index(content.FormattedBody, article) > strings.Index(content.FormattedBody, search) {
+		t.Errorf("the card is about the article, so that link comes first: %s", content.FormattedBody)
+	}
+	// The artwork follows the same destination as the card body; it must not become a second link.
+	if n := strings.Count(content.FormattedBody, "wiki.example"); n != 1 {
+		t.Errorf("one link to the article, got %d: %s", n, content.FormattedBody)
+	}
+	card := extraOf(t, extra)
+	if item, ok := card["item"].(map[string]any); !ok || item["text"] != "Arcaea - 위키" || item["kind"] != "웹문서" {
+		t.Errorf("what the card is about, and what the sender called it: %+v", card)
+	}
+	if header, ok := card["header"].(map[string]any); !ok || header["text"] != "arcaea" {
+		t.Errorf("the header row is a separate thing with its own address: %+v", card)
 	}
 }
 

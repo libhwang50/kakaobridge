@@ -49,8 +49,22 @@ func channelContentOf(cl loco.ChatLog) (*event.MessageEventContent, map[string]a
 		seen[key] = true
 		lines = append(lines, linkLine{label, target})
 	}
-	add(card.Title, card.Link.WebURL)
-	// A card's images link too, but to the same place the header does, and a bare image address as link
+	// A card can name two destinations, and which one a tap follows depends on where you tap: the card's
+	// body and its artwork follow the payload's own target (P.L / P.DID), while the header row and the
+	// buttons go wherever they were told to. On a search-result card that is the difference between the
+	// article the card is about and the search page that lists it - so both are linked, the card's own
+	// destination first, and never twice.
+	other := map[string]bool{}
+	for _, l := range append([]loco.CardLink{card.Header.Link}, buttonLinks(card)...) {
+		if l.WebURL != "" {
+			other[l.WebURL] = true
+		}
+	}
+	if card.Link.WebURL != "" && (card.Item.Text != "" || !other[card.Link.WebURL]) {
+		add(card.Item.Text, card.Link.WebURL)
+	}
+	add(card.Header.Text, card.Header.Link.WebURL)
+	// A card's images link too, but to the same place the card body does, and a bare image address as link
 	// text is noise rather than a link a person would press. They stay in the card's description.
 	for _, b := range card.Buttons {
 		add(b.Label, b.Link.WebURL)
@@ -110,6 +124,15 @@ func channelContentOf(cl loco.ChatLog) (*event.MessageEventContent, map[string]a
 	return content, cardExtra(card)
 }
 
+// buttonLinks is what a card's buttons point at, in order.
+func buttonLinks(card *loco.Card) []loco.CardLink {
+	var out []loco.CardLink
+	for _, b := range card.Buttons {
+		out = append(out, b.Link)
+	}
+	return out
+}
+
 // plainCardFallback is the old shape, for a channel-typed message whose attachment is not a card this
 // package understands: keep the text, say what is missing.
 func plainCardFallback(cl loco.ChatLog) *event.MessageEventContent {
@@ -154,6 +177,25 @@ func cardExtra(card *loco.Card) map[string]any {
 	}
 	if !card.Link.Empty() {
 		out["link"] = link(card.Link)
+	}
+	item := func(i loco.CardItem) map[string]any {
+		m := map[string]any{}
+		if i.Text != "" {
+			m["text"] = i.Text
+		}
+		if i.Kind != "" {
+			m["kind"] = i.Kind // what the sender calls the result: "웹문서" measured
+		}
+		if l := link(i.Link); len(l) > 0 {
+			m["link"] = l
+		}
+		return m
+	}
+	if m := item(card.Item); len(m) > 0 {
+		out["item"] = m
+	}
+	if m := item(card.Header); len(m) > 0 {
+		out["header"] = m
 	}
 	var btns []any
 	for _, b := range card.Buttons {

@@ -135,6 +135,40 @@ func TestAMediaAttachmentIsNotReadAsACard(t *testing.T) {
 	}
 }
 
+// One of the measured search cards, with the point of it kept: the card is about an article, and its
+// header and its button both go to the search page that listed it.
+const twoDestinationsCard = `{"P":{"TP":"feed","ME":"#arcaea 검색","SID":"sharp","RF":"sharp_search",` +
+	`"DID":"https://wiki.example/w/Arcaea",` +
+	`"L":{"LCA":"","LCI":"","LPC":"https://wiki.example/w/Arcaea","LMO":"https://wiki.example/w/Arcaea","LA":"","LI":""}},` +
+	`"C":{"HD":{"TD":{"T":"arcaea","D":""},"L":{"LPC":"https://search.example/kakao?q=arcaea"}},` +
+	`"IMT":{"TD":{"T":"Arcaea - 위키","D":"웹문서"}},` +
+	`"THL":[{"TH":{"THU":"https://cdn.example/a.jpg","W":160,"H":80},` +
+	`"L":{"LPC":"https://wiki.example/w/Arcaea"}}],` +
+	`"BUL":[{"BU":{"T":"결과 더보기","SR":"both","TP":"more"},` +
+	`"L":{"LPC":"https://search.example/kakao?q=arcaea"}}]}}`
+
+func TestACardCanNameTwoDestinationsAndTheItemCarriesNoLink(t *testing.T) {
+	card := mustCard(t, twoDestinationsCard)
+	if card.Item.Text != "Arcaea - 위키" || card.Item.Kind != "웹문서" {
+		t.Errorf("the item block names what the card is about and what kind of thing it is: %+v", card.Item)
+	}
+	if !card.Item.Link.Empty() {
+		t.Errorf("a search result has no link of its own; the card body is the link: %+v", card.Item.Link)
+	}
+	if card.Link.WebURL != "https://wiki.example/w/Arcaea" || card.Target != "https://wiki.example/w/Arcaea" {
+		t.Errorf("the payload's own destination is the article: %+v", card.Link)
+	}
+	if card.Header.Text != "arcaea" || card.Header.Link.WebURL != "https://search.example/kakao?q=arcaea" {
+		t.Errorf("the header goes to the search page, which is a different place: %+v", card.Header)
+	}
+	if card.Title != "Arcaea - 위키" {
+		t.Errorf("what a person would call this card is the item, not the search term: %q", card.Title)
+	}
+	if card.Images[0].Link.WebURL != "https://wiki.example/w/Arcaea" {
+		t.Error("the artwork follows the payload, and says so")
+	}
+}
+
 func mustCard(t *testing.T, fixture string) *Card {
 	t.Helper()
 	card, ok := CardOf(chatLogWith(fixture))

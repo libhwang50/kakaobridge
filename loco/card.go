@@ -61,6 +61,15 @@ type CardImage struct {
 	Link   CardLink
 }
 
+// A block of the card that shows a thing and can be tapped: the item the card is about (`C.IMT`), or its
+// header row (`C.HD`). `Kind` is `TD.D`, the sender's own name for what the result is — measured: "웹문서"
+// (a web document) under a search result, empty elsewhere.
+type CardItem struct {
+	Text string
+	Kind string
+	Link CardLink
+}
+
 // A card, as far as this package understands one. Fields the bridge has no use for are left out on
 // purpose: `A` (a template handle), `VA`/`VI`/`VM`/`VW` (the minimum client version per platform), and
 // `FW`/`BT`/`PC` (flags whose purpose was never established).
@@ -73,9 +82,17 @@ type Card struct {
 	// Text is `P.ME`, the message line. For a hashtag card it is what the sender typed; for a brand card
 	// it is the whole notice, and the same words also sit in C.TI.TD.T.
 	Text string
-	// Title is the header text (`C.HD.TD.T`, else `C.TI.TD.T`) and the card's main link target.
+	// Item is what the card is about. It carries no link of its own: tapping it follows the payload's own
+	// target, which is Link/Target. Measured on a search card whose item was a Namu wiki article while its
+	// header and its "see more results" button both pointed at the search page - a card can name two
+	// destinations, and the one the card body follows is the payload's.
+	Item CardItem
+	// Header is the card's title row, which has a destination of its own (on a search card, the results page).
+	Header CardItem
+	// Title is whichever of those two has words: what a person would call this card.
 	Title string
-	Link  CardLink
+	// Link is `P.L`, the payload's own destination - the one the card body and its artwork follow.
+	Link CardLink
 
 	Images  []CardImage
 	Buttons []CardButton
@@ -102,14 +119,22 @@ func CardOf(cl ChatLog) (*Card, bool) {
 			HD *struct {
 				TD struct {
 					T string `json:"T"`
+					D string `json:"D"`
 				} `json:"TD"`
 				L map[string]any `json:"L"`
 			} `json:"HD"`
 			TI *struct {
 				TD struct {
 					T string `json:"T"`
+					D string `json:"D"`
 				} `json:"TD"`
 			} `json:"TI"`
+			IMT *struct {
+				TD struct {
+					T string `json:"T"`
+					D string `json:"D"`
+				} `json:"TD"`
+			} `json:"IMT"`
 			THL []struct {
 				TH struct {
 					THU string `json:"THU"`
@@ -140,13 +165,23 @@ func CardOf(cl ChatLog) (*Card, bool) {
 	}
 	if doc.C != nil {
 		if doc.C.HD != nil {
-			card.Title = doc.C.HD.TD.T
-			if l := linkOf(doc.C.HD.L); !l.Empty() {
-				card.Link = l
-			}
+			card.Header = CardItem{Text: doc.C.HD.TD.T, Kind: doc.C.HD.TD.D, Link: linkOf(doc.C.HD.L)}
 		}
-		if card.Title == "" && doc.C.TI != nil {
-			card.Title = doc.C.TI.TD.T
+		if doc.C.IMT != nil {
+			card.Item = CardItem{Text: doc.C.IMT.TD.T, Kind: doc.C.IMT.TD.D}
+		}
+		if card.Item.Text == "" && doc.C.TI != nil {
+			card.Item.Text, card.Item.Kind = doc.C.TI.TD.T, doc.C.TI.TD.D
+		}
+		if card.Item.Text != "" {
+			card.Title = card.Item.Text
+		} else {
+			card.Title = card.Header.Text
+		}
+		if card.Link.Empty() && !card.Header.Link.Empty() {
+			// The payload normally names its own destination. If it does not and the header does, that is
+			// still the only thing this card goes to.
+			card.Link = card.Header.Link
 		}
 		for _, th := range doc.C.THL {
 			if th.TH.THU == "" {
@@ -167,8 +202,8 @@ func CardOf(cl ChatLog) (*Card, bool) {
 			})
 		}
 	}
-	if card.Text == "" && card.Title == "" && len(card.Buttons) == 0 && len(card.Images) == 0 &&
-		card.Kind == "" && card.Source == "" && card.Target == "" {
+	if card.Text == "" && card.Title == "" && card.Header.Text == "" && len(card.Buttons) == 0 &&
+		len(card.Images) == 0 && card.Kind == "" && card.Source == "" && card.Target == "" {
 		return nil, false
 	}
 	return card, true
@@ -223,8 +258,10 @@ func CardHasUnbridged(card *Card) bool {
 	if len(card.Images) > 0 || isAppScheme(card.Target) {
 		return true
 	}
-	if !card.Link.Empty() && card.Link.WebURL == "" {
-		return true
+	for _, l := range []CardLink{card.Link, card.Header.Link, card.Item.Link} {
+		if !l.Empty() && l.WebURL == "" {
+			return true
+		}
 	}
 	for _, b := range card.Buttons {
 		if !b.Link.Empty() && b.Link.WebURL == "" {

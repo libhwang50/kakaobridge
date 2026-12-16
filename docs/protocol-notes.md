@@ -493,12 +493,21 @@ and all three have the same envelope:
 | `P.DID` | where the card itself goes | `https://m.search.daum.net/…`, `https://accounts.kakao.com/…`, `http://bizmessage/3/…`, `http://katalk.…` — the last two are in-app screens, not web addresses (a host with no dot is how they differ) |
 | `P.VA`/`VI`/`VM`/`VW` | minimum client version per platform | `9.5.0`, `9.5.0`, `2.6.9`, `3.0.8` |
 | `P.A` | a template/asset handle | `{version: 3, code: "<base64>", createdAt: <ms>}` |
-| `C.HD` | the header row: text, an icon, `TOP`, and a link | `{TD:{T}, L:{…}, ICO, TOP}` |
+| `C.HD` | the header row: text, an icon, `TOP`, and a link | `{TD:{T, D}, L:{…}, ICO, TOP}` |
 | `C.TI` | the title block | `{FT, TD:{T, D}}` |
+| `C.IMT` | **the item the card is about**: a title and what kind of thing it is, with no link of its own | `{TD:{T:"Arcaea - 나무위키", D:"웹문서"}}` |
 | `C.THL[]` | images, each with its own link | `{TH:{THU, W, H, LI}, L:{…}}` |
 | `C.BUL[]` | **the buttons** | `{BU:{T label, SR, TP, HL}, L:{…}}` |
 
-Every pressable part carries the same link object, whose address fields are six:
+**A card can name two destinations, and where you tap decides which one is followed.** The payload's own
+address is `P.L`/`P.DID`: the card body, its item (`C.IMT`, which carries no link itself) and its artwork
+all go there. The header row and the buttons go wherever *they* were told to. Measured on a `#arcaea`
+search card: the payload was `https://namu.wiki/w/Arcaea` while the header and the "검색 결과 더보기"
+button both pointed at `https://m.search.daum.net/kakao?…q=arcaea…` — tapping the card opens the article,
+tapping the button opens the search page that listed it. A bridge that reads only `C.HD`/`C.BUL` sends the
+reader to the search page and loses the thing the card was about.
+
+Every pressable part *with* a link carries the same link object, whose address fields are six:
 
 ```text
 {LCA, LCI, LPC, LMO, LA, LI}      and sometimes LAT
@@ -512,13 +521,14 @@ target is recognised by the fields and never by that hint. `BU.SR` was `both` an
 `more`, and `BU.HL` marks the highlighted button. **A button may carry no link at all** — one of the two
 search cards had exactly that, which is a label whose action no observer here can see.
 
-What the bridge does with this: the text, then one Matrix link per thing the card links to that has a web
-address — the label Kakao wrote, pointed at the address Kakao wrote, because that is what a button *is*.
-App-only targets are not turned into links, since there is no address for a client to open, and the card's
-artwork is not fetched; both stay in the event's `xyz.kakao.card` extra beside the sender's identity, and
-the message keeps the note that something was left out. Nothing in these cards needs a round trip back to
-Kakao, which is why a link is the honest representation and a bot-authored reaction affordance is not —
-that one would need the write path, still unmeasured (§12).
+What the bridge does with this: the text, then one Matrix link per destination the card names — the item
+under the title the sender gave it, then the header, then each button — because a button *is* a label
+pointed at an address. Never the same address twice, even where a card points three parts at it. App-only
+targets are not turned into links, since there is no address for a client to open, and the card's artwork is
+not fetched; both stay in the event's `xyz.kakao.card` extra beside the sender's identity and the item's
+kind, and the message keeps the note that something was left out. Nothing in these cards needs a round trip
+back to Kakao, which is why a link is the honest representation and a bot-authored reaction affordance is
+not — that one would need the write path, still unmeasured (§12).
 
 ## 12. Reactions
 
