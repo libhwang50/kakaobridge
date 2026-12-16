@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package kknet
+
+import (
+	"strings"
+	"testing"
+
+	"maunium.net/go/mautrix/event"
+
+	"github.com/libhwang50/kakaobridge/loco"
+)
+
+// The card fixtures are the measured shapes with the words and addresses replaced; the Go side of reading
+// them is tested in loco/card_test.go, and this file is about what a Matrix event ends up looking like.
+
+const searchCardJSON = `{"P":{"TP":"feed","ME":"#example 검색","SID":"sharp",` +
+	`"DID":"https://m.search.example/kakao?w=tot","RF":"sharp_search",` +
+	`"L":{"LPC":"https://m.search.example/kakao?q=example","LMO":"https://m.search.example/kakao?q=example"}},` +
+	`"C":{"HD":{"TD":{"T":"example"},"L":{"LPC":"https://m.search.example/kakao?q=example"}},` +
+	`"THL":[{"TH":{"THU":"https://cdn.example/thumb1.jpg","W":400,"H":400},` +
+	`"L":{"LPC":"https://m.search.example/kakao?q=example&img=1"}}],` +
+	`"BUL":[{"BU":{"T":"결과 더보기","SR":"both","TP":"more","HL":false}}]}}`
+
+const noticeWithLinkJSON = `{"P":{"TP":"basic","ME":"배송이 완료되었습니다","SID":"plusfriend_alimtalk"},` +
+	`"C":{"BUL":[{"BU":{"T":"확인하기","TP":"more"},"L":{"LPC":"https://shop.example/order"}}]}}`
+
+const appActionCardJSON = `{"P":{"TP":"Feed","ME":"계정 확인","SID":"talkserver","DID":"http://katalk.account"},` +
+	`"C":{"BUL":[{"BU":{"T":"확인하기"},"L":{"LCA":"kakaotalk://account"}}]}}`
+
+func cardMessage(attachment string) loco.ChatLog {
+	return loco.ChatLog{Type: loco.MsgAlimtalk, Text: "#example 검색", Attachment: attachment}
+}
+
+func TestACardCrossesAsItsTextAndItsLinks(t *testing.T) {
+	content, extra := channelContentOf(cardMessage(searchCardJSON))
+	if content.MsgType != event.MsgText {
+		t.Errorf("a card is still a message: %s", content.MsgType)
+	}
+	if content.Format != event.FormatHTML {
+		t.Fatalf("links mean HTML: %+v", content)
+	}
+	for want, what := range map[string]string{
+		`<a href="https://m.search.example/kakao?q=example">example</a>`: "the header links, as the card does",
+	} {
+		if !strings.Contains(content.FormattedBody, want) {
+			t.Errorf("%s: want %s, got %s", what, want, content.FormattedBody)
+		}
+	}
+	if strings.Contains(content.FormattedBody, "thumb1.jpg") {
+		t.Errorf("a card's artwork is not a link a person would press: %s", content.FormattedBody)
+	}
+	// A client that ignores HTML still gets every address, as words.
+	for want := range map[string]string{
+		"#example 검색": "the sender's own line comes first",
+		"example: https://m.search.example/kakao?q=example": "the header's address is readable",
+	} {
+		if !strings.Contains(content.Body, want) {
+			t.Errorf("plain body missing %q: %q", want, content.Body)
+		}
+	}
+	// A button with no target and images we do not fetch: the message says something is missing.
+	if !strings.Contains(content.Body, channelFooter) {
+		t.Errorf("this card did not arrive whole, and must not claim it did: %q", content.Body)
+	}
+	if !strings.Contains(content.FormattedBody, channelFooter) {
+		t.Error("the note belongs in the HTML too")
+	}
+	if extra == nil {
+		t.Fatal("the card's own description must travel with it")
+	}
+}
+
+func TestACardThatArrivesWholeDoesNotApologise(t *testing.T) {
+	content, _ := channelContentOf(cardMessage(noticeWithLinkJSON))
+	if strings.Contains(content.Body, channelFooter) {
+		t.Errorf("every part of this card crossed, so the note would be false: %q", content.Body)
+	}
+	if !strings.Contains(content.FormattedBody, `<a href="https://shop.example/order">확인하기</a>`) {
+		t.Errorf("the button's label points at the button's address: %s", content.FormattedBody)
+	}
+	if !strings.HasPrefix(content.Body, "배송이 완료되었습니다") {
+		t.Errorf("the notice's text comes first: %q", content.Body)
+	}
+}
+
+func TestAnActionOnlyKakaoTalkCanTakeIsNamedAndNotInvented(t *testing.T) {
+	content, extra := channelContentOf(cardMessage(appActionCardJSON))
+	if content.Format != "" {
+		t.Errorf("there is no link to make, so there is no HTML: %+v", content)
+	}
+	if !strings.Contains(content.Body, "계정 확인") || !strings.Contains(content.Body, channelFooter) {
+		t.Errorf("the text crosses and the message says the action is elsewhere: %q", content.Body)
+	}
+	if strings.Contains(content.Body, "kakaotalk://account") {
+		t.Errorf("an app destination is not an address a client can open, so it does not go in the text: %q", content.Body)
+	}
+	card := extraOf(t, extra)
+	buttons, ok := card["buttons"].([]any)
+	if !ok || len(buttons) != 1 {
+		t.Fatalf("the button must be described in the extra: %+v", card)
+	}
+	btn := buttons[0].(map[string]any)
+	app, ok := btn["link"].(map[string]any)["app"].([]string)
+	if !ok || len(app) != 1 || app[0] != "kakaotalk://account" {
+		t.Errorf("its app destination is kept as it came: %+v", btn)
+	}
+	if card["target"] != "http://katalk.account" {
+		t.Errorf("the card's own target is kept too: %+v", card)
+	}
+}
+
+func TestTheCardSaysWhichCardItIs(t *testing.T) {
+	_, extra := channelContentOf(cardMessage(searchCardJSON))
+	card := extraOf(t, extra)
+	if card["kind"] != "feed" || card["source"] != "sharp" || card["feature"] != "sharp_search" {
+		t.Errorf("who sent a card is part of the message: %+v", card)
+	}
+	if card["target"] != "https://m.search.example/kakao?w=tot" {
+		t.Errorf("the whole-card address is kept: %+v", card)
+	}
+	images, ok := card["images"].([]any)
+	if !ok || len(images) != 1 {
+		t.Fatalf("the artwork we did not fetch is at least named: %+v", card)
+	}
+	img, ok := images[0].(map[string]any)
+	if !ok || img["url"] != "https://cdn.example/thumb1.jpg" {
+		t.Errorf("named and addressed, since the text does not show it: %+v", img)
+	}
+	if img["size"] == nil {
+		t.Errorf("its size came with the card, so it is kept: %+v", img)
+	}
+}
+
+func extraOf(t *testing.T, extra map[string]any) map[string]any {
+	t.Helper()
+	if extra == nil {
+		t.Fatal("a card message carries its card's description")
+	}
+	card, ok := extra["xyz.kakao.card"].(map[string]any)
+	if !ok {
+		t.Fatalf("the card is under this bridge's own key: %+v", extra)
+	}
+	return card
+}

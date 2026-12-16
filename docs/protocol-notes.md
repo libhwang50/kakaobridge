@@ -470,6 +470,56 @@ other styles need no marker; they read the same either way.
 not sent to Kakao yet, because the write call there has not been measured. Threads have not been
 captured at all, so they are not bridged.
 
+### 8b. Interactive cards: a channel notice, an alimtalk, a search result
+
+`loco/card.go`, `kknet/card.go`.
+
+For the types named as channel messages in §8, the attachment is not media beside a message: the attachment
+object *is* the card. Three kinds were read end to end — a hashtag (`#`) search result one friend forwarded
+into a DirectChat (type 71, `SID:"sharp"`), a brand's purchase notification in a plus room (type 72,
+`SID:"plusfriend_alimtalk"`), and Kakao's own account notice in a plus room (type 72, `SID:"capri_…"`) —
+and all three have the same envelope:
+
+```text
+{"P": {…}, "C": {…}}
+```
+
+| field | what it is | measured |
+|---|---|---|
+| `P.TP` | the payload class | `basic`, `feed`, `Feed` |
+| `P.ME` | the message line | what the sender typed, or the whole notice |
+| `P.SID` | who produced it | `sharp`, `plusfriend_alimtalk`, `talkserver`, `capri_23161` |
+| `P.RF` | which feature produced it | `sharp_search` |
+| `P.DID` | where the card itself goes | `https://m.search.daum.net/…`, `https://accounts.kakao.com/…`, `http://bizmessage/3/…`, `http://katalk.…` — the last two are in-app screens, not web addresses (a host with no dot is how they differ) |
+| `P.VA`/`VI`/`VM`/`VW` | minimum client version per platform | `9.5.0`, `9.5.0`, `2.6.9`, `3.0.8` |
+| `P.A` | a template/asset handle | `{version: 3, code: "<base64>", createdAt: <ms>}` |
+| `C.HD` | the header row: text, an icon, `TOP`, and a link | `{TD:{T}, L:{…}, ICO, TOP}` |
+| `C.TI` | the title block | `{FT, TD:{T, D}}` |
+| `C.THL[]` | images, each with its own link | `{TH:{THU, W, H, LI}, L:{…}}` |
+| `C.BUL[]` | **the buttons** | `{BU:{T label, SR, TP, HL}, L:{…}}` |
+
+Every pressable part carries the same link object, whose address fields are six:
+
+```text
+{LCA, LCI, LPC, LMO, LA, LI}      and sometimes LAT
+```
+
+`LPC`/`LMO` held a web address in every sample that had one, and the same address in both. `LCA`/`LCI`/
+`LA`/`LI` name app screens: the `talkserver` card filled those and had no web address anywhere, which is
+what "that card opens something in the app instead of the browser" looks like on the wire. `LAT` said
+`"web"` beside the alimtalk card's URLs and was absent from the account card's same-shaped URLs, so a web
+target is recognised by the fields and never by that hint. `BU.SR` was `both` and `receiver`, `BU.TP` was
+`more`, and `BU.HL` marks the highlighted button. **A button may carry no link at all** — one of the two
+search cards had exactly that, which is a label whose action no observer here can see.
+
+What the bridge does with this: the text, then one Matrix link per thing the card links to that has a web
+address — the label Kakao wrote, pointed at the address Kakao wrote, because that is what a button *is*.
+App-only targets are not turned into links, since there is no address for a client to open, and the card's
+artwork is not fetched; both stay in the event's `xyz.kakao.card` extra beside the sender's identity, and
+the message keeps the note that something was left out. Nothing in these cards needs a round trip back to
+Kakao, which is why a link is the honest representation and a bot-authored reaction affordance is not —
+that one would need the write path, still unmeasured (§12).
+
 ## 12. Reactions
 
 `kakao/reactions.go`, `kknet/reactions.go`.

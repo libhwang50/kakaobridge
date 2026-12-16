@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package loco
+
+import (
+	"encoding/json"
+	"net/url"
+	"strings"
+)
+
+// An interactive Kakao card is not a message with an attachment: the attachment object is the card. The
+// kinds measured end to end (docs/protocol-notes.md §8b) are a hashtag-search card a friend forwards into
+// a normal chat (type 71, `SID:"sharp"`), a brand's purchase notification in a plus room (type 72,
+// `SID:"plusfriend_alimtalk"`), and Kakao's own account notice (type 72, `SID:"capri_23161"`). They all
+// arrive as:
+//
+//	{"P": {…}, "C": {…}}
+//
+// `P` says how to deliver it and where the whole thing opens; `C` is the content — a header row (`HD`), a
+// title block (`TI`), thumbnails (`THL`), and the buttons (`BUL`). What a person can press is a button, a
+// header, or an image, and all three carry the same link object, which is why it is a type here:
+//
+//	{LCA, LCI, LPC, LMO, LA, LI}
+//
+// `LPC`/`LMO` hold a web address in every sample that had one; `LCA`/`LCI`/`LA`/`LI` name app screens and
+// were filled instead of the web fields in the `talkserver` card. One card also carried `LAT:"web"` beside
+// its URLs, and another carried URLs with no `LAT` at all, so a web target is recognised by the fields,
+// not by that hint. A block may carry no link at all: the first of the two hashtag cards has a button with
+// only a label.
+type CardLink struct {
+	// WebURL is the first of `LPC`/`LMO` that is an http(s) address. It is what Matrix can show as a link.
+	WebURL string
+	// AppTargets are `LCA`, `LCI`, `LA`, `LI`: destinations only KakaoTalk resolves. There is no Matrix
+	// address for them, and inventing one would be a lie, so they are carried as they came.
+	AppTargets []string
+	// ActionKind is `LAT` where present ("web" measured). Kept as information, not used to decide
+	// anything, because the samples disagree about whether to send it.
+	ActionKind string
+}
+
+// Empty says the block carries nothing to follow.
+func (l CardLink) Empty() bool {
+	return l.WebURL == "" && len(l.AppTargets) == 0
+}
+
+// A button on a card.
+type CardButton struct {
+	Label   string // `BU.T`
+	Action  string // `BU.TP`; "more" measured, which opens the link. Other values are unknown.
+	ShowsTo string // `BU.SR`; "both" and "receiver" measured — "receiver" is only for the recipient
+	Primary bool   // `BU.HL`, the highlighted one
+	Link    CardLink
+}
+
+// An image on a card. These are never fetched by the bridge: they are the card's own artwork, not media
+// the sender uploaded, and they carry a link of their own.
+type CardImage struct {
+	URL    string // `TH.THU`
+	Width  int    // `TH.W`
+	Height int    // `TH.H`
+	Link   CardLink
+}
+
+// A card, as far as this package understands one. Fields the bridge has no use for are left out on
+// purpose: `A` (a template handle), `VA`/`VI`/`VM`/`VW` (the minimum client version per platform), and
+// `FW`/`BT`/`PC` (flags whose purpose was never established).
+type Card struct {
+	Kind    string // `P.TP`: "basic", "feed" and "Feed" measured
+	Source  string // `P.SID`: who produced it
+	Feature string // `P.RF`: which feature produced it ("sharp_search" measured)
+	Target  string // `P.DID`: where the card itself goes — a web URL or an app scheme like http://bizmessage/
+
+	// Text is `P.ME`, the message line. For a hashtag card it is what the sender typed; for a brand card
+	// it is the whole notice, and the same words also sit in C.TI.TD.T.
+	Text string
+	// Title is the header text (`C.HD.TD.T`, else `C.TI.TD.T`) and the card's main link target.
+	Title string
+	Link  CardLink
+
+	Images  []CardImage
+	Buttons []CardButton
+}
+
+// CardOf decodes a chat log's attachment as a card. It returns (nil, false) when there is no card there,
+// which is the ordinary case: a text message carries "{}", a photo carries media fields, and neither has a
+// P or a C object.
+func CardOf(cl ChatLog) (*Card, bool) {
+	raw, ok := cl.Attachment.(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil, false
+	}
+	var doc struct {
+		P *struct {
+			TP  string         `json:"TP"`
+			ME  string         `json:"ME"`
+			SID string         `json:"SID"`
+			DID string         `json:"DID"`
+			RF  string         `json:"RF"`
+			L   map[string]any `json:"L"`
+		} `json:"P"`
+		C *struct {
+			HD *struct {
+				TD struct {
+					T string `json:"T"`
+				} `json:"TD"`
+				L map[string]any `json:"L"`
+			} `json:"HD"`
+			TI *struct {
+				TD struct {
+					T string `json:"T"`
+				} `json:"TD"`
+			} `json:"TI"`
+			THL []struct {
+				TH struct {
+					THU string `json:"THU"`
+					W   int    `json:"W"`
+					H   int    `json:"H"`
+				} `json:"TH"`
+				L map[string]any `json:"L"`
+			} `json:"THL"`
+			BUL []struct {
+				BU struct {
+					T  string          `json:"T"`
+					SR string          `json:"SR"`
+					TP string          `json:"TP"`
+					HL json.RawMessage `json:"HL"`
+				} `json:"BU"`
+				L map[string]any `json:"L"`
+			} `json:"BUL"`
+		} `json:"C"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil, false
+	}
+	card := &Card{}
+	if doc.P != nil {
+		card.Kind, card.Source, card.Feature, card.Target = doc.P.TP, doc.P.SID, doc.P.RF, doc.P.DID
+		card.Text = doc.P.ME
+		card.Link = linkOf(doc.P.L)
+	}
+	if doc.C != nil {
+		if doc.C.HD != nil {
+			card.Title = doc.C.HD.TD.T
+			if l := linkOf(doc.C.HD.L); !l.Empty() {
+				card.Link = l
+			}
+		}
+		if card.Title == "" && doc.C.TI != nil {
+			card.Title = doc.C.TI.TD.T
+		}
+		for _, th := range doc.C.THL {
+			if th.TH.THU == "" {
+				continue
+			}
+			card.Images = append(card.Images, CardImage{URL: th.TH.THU, Width: th.TH.W, Height: th.TH.H, Link: linkOf(th.L)})
+		}
+		for _, b := range doc.C.BUL {
+			if b.BU.T == "" {
+				continue // a button with no label is nothing to say
+			}
+			card.Buttons = append(card.Buttons, CardButton{
+				Label:   b.BU.T,
+				Action:  b.BU.TP,
+				ShowsTo: b.BU.SR,
+				Primary: truthy(b.BU.HL),
+				Link:    linkOf(b.L),
+			})
+		}
+	}
+	if card.Text == "" && card.Title == "" && len(card.Buttons) == 0 && len(card.Images) == 0 &&
+		card.Kind == "" && card.Source == "" && card.Target == "" {
+		return nil, false
+	}
+	return card, true
+}
+
+// linkOf reads the six-field link object. The fields are taken as strings because that is what every
+// sample had; a value of another kind is skipped rather than failing the whole card.
+func linkOf(m map[string]any) CardLink {
+	var out CardLink
+	if m == nil {
+		return out
+	}
+	str := func(key string) string {
+		if s, ok := m[key].(string); ok {
+			return strings.TrimSpace(s)
+		}
+		return ""
+	}
+	// LPC is the desktop web address and LMO the mobile one; they are the same URL in every sample that
+	// had either, so the first one present is enough.
+	for _, key := range []string{"LPC", "LMO"} {
+		if v := str(key); v != "" {
+			if _, err := url.ParseRequestURI(v); err == nil {
+				out.WebURL = v
+				break
+			}
+		}
+	}
+	for _, key := range []string{"LCA", "LCI", "LA", "LI"} {
+		if v := str(key); v != "" {
+			out.AppTargets = append(out.AppTargets, v)
+		}
+	}
+	out.ActionKind = str("LAT")
+	return out
+}
+
+// truthy reads HL, which was a JSON false in one card and present in another whose value was never read.
+func truthy(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null", "false", `"false"`, "0":
+		return false
+	default:
+		return len(raw) > 0
+	}
+}
+
+// CardHasUnbridged reports whether a card has parts the bridge cannot carry: an image it does not fetch,
+// or a target that is not a web address. That is what decides whether the message has to say something was
+// left out.
+func CardHasUnbridged(card *Card) bool {
+	if len(card.Images) > 0 || isAppScheme(card.Target) {
+		return true
+	}
+	if !card.Link.Empty() && card.Link.WebURL == "" {
+		return true
+	}
+	for _, b := range card.Buttons {
+		if !b.Link.Empty() && b.Link.WebURL == "" {
+			return true
+		}
+		if b.Link.Empty() && b.Action == "" {
+			// A labelled button with no target at all: the client would do something with it that we do
+			// not know, so the message cannot claim everything arrived.
+			return true
+		}
+	}
+	return false
+}
+
+// isAppScheme recognises the two whole-card targets that are not web addresses: `http://bizmessage/3/…`
+// (an alimtalk screen) and `http://katalk.…` (an in-app screen). Both name a host with no dot, which is
+// how they differ from every web `DID` measured here (m.search.daum.net, accounts.kakao.com). A card whose
+// own target is one of those cannot be opened from Matrix, and the message has to say so.
+func isAppScheme(target string) bool {
+	if target == "" {
+		return false
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return true
+	}
+	return u.Host == "" || !strings.Contains(u.Host, ".")
+}

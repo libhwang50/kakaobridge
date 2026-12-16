@@ -46,10 +46,12 @@ const maxMediaBytes = 128 << 20
 // point where a Matrix room and an intent exist, which is what uploading media needs.
 func (c *Client) convertChatLog(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, cl loco.ChatLog) (*bridgev2.ConvertedMessage, error) {
 	if loco.IsChannelMessageType(cl.Type) {
-		// Buttons and other interactive parts have no Matrix representation yet, and KakaoTalk's own
-		// desktop client puts a "Please check on mobile." footer on these; do the same thing.
+		// A card's buttons, header and images are links, so they go across as links (see kknet/card.go).
+		// What cannot cross is a target only KakaoTalk resolves, and the card's own artwork; the message
+		// says that something was left out rather than pretending the card arrived whole.
+		content, extra := channelContentOf(cl)
 		return &bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
-			Type: event.EventMessage, Content: channelContentOf(cl),
+			Type: event.EventMessage, Content: content, Extra: extra,
 		}}}, nil
 	}
 	meta := cl.AttachmentMetaOf()
@@ -228,22 +230,6 @@ func itemExtra(meta *loco.AttachmentMeta) map[string]any {
 		return nil
 	}
 	return map[string]any{"xyz.kakao.item": key}
-}
-
-// channelFooter is appended to a channel (plus-chat) message. Kakao's channels send interactive cards -
-// buttons, image carousels, links - and there is no accepted Matrix proposal for interactive messages, so
-// the bridge carries the text and says what it left behind. KakaoTalk's desktop client does the same with
-// a "Please check on mobile." footer.
-const channelFooter = "(this is a channel message, check on mobile client for interactions.)"
-
-// channelContentOf renders a channel message: its text plus the note, or just the note when the card had
-// no text to begin with.
-func channelContentOf(cl loco.ChatLog) *event.MessageEventContent {
-	body := strings.TrimSpace(cl.Text)
-	if body == "" {
-		return &event.MessageEventContent{MsgType: event.MsgNotice, Body: channelFooter}
-	}
-	return &event.MessageEventContent{MsgType: event.MsgText, Body: body + "\n\n" + channelFooter}
 }
 
 // descriptionFor fills Matrix's `body`, which for m.image/m.video is the alt text and for other media

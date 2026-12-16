@@ -118,10 +118,11 @@ func TestEmotesBecomeStickers(t *testing.T) {
 	}
 }
 
-// There is no accepted Matrix proposal for interactive messages, so a channel message keeps its text and
-// says that the rest is in KakaoTalk - what KakaoTalk's own desktop client does.
+// There is no accepted Matrix proposal for interactive messages, so a channel message whose card this
+// package does not understand keeps its text and says that the rest is in KakaoTalk - what KakaoTalk's own
+// desktop client does.
 func TestChannelMessagesCarryTextPlusAFooter(t *testing.T) {
-	withText := channelContentOf(loco.ChatLog{Type: loco.MsgPlus, Text: "쿠팡입니다."})
+	withText, _ := channelContentOf(loco.ChatLog{Type: loco.MsgPlus, Text: "쿠팡입니다."})
 	if withText.MsgType != event.MsgText {
 		t.Errorf("a channel message with text stays text: %s", withText.MsgType)
 	}
@@ -131,7 +132,7 @@ func TestChannelMessagesCarryTextPlusAFooter(t *testing.T) {
 	if !strings.Contains(withText.Body, channelFooter) {
 		t.Errorf("the footer must be present: %q", withText.Body)
 	}
-	empty := channelContentOf(loco.ChatLog{Type: loco.MsgPlusEvent, Text: "  "})
+	empty, _ := channelContentOf(loco.ChatLog{Type: loco.MsgPlusEvent, Text: "  "})
 	if empty.MsgType != event.MsgNotice || empty.Body != channelFooter {
 		t.Errorf("a card with no text should be a notice saying only what was left out: %+v", empty)
 	}
