@@ -3,6 +3,8 @@
 package kknet
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -28,6 +30,15 @@ const noticeWithLinkJSON = `{"P":{"TP":"basic","ME":"배송이 완료되었습�
 const appActionCardJSON = `{"P":{"TP":"Feed","ME":"계정 확인","SID":"talkserver","DID":"http://katalk.account"},` +
 	`"C":{"BUL":[{"BU":{"T":"확인하기"},"L":{"LCA":"kakaotalk://account"}}]}}`
 
+// A measured notice: a body, a button that links out, and a button with no label whose action is to add
+// the channel.
+const addChannelCardJSON = `{"P":{"TP":"basic","ME":"개인정보 이용 내역 안내","SID":"plusfriend_alimtalk",` +
+	`"DID":"http://bizmessage/15/2"},"C":{"TI":{"FT":true,"TD":{"T":"개인정보 이용 내역 안내",` +
+	`"D":"채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기"}},` +
+	`"BUL":[{"BU":{"TP":"addch2","HL":true}},` +
+	`{"BU":{"T":"자세히 보기","SR":"receiver"},` +
+	`"L":{"LMO":"https://shop.example/privacy","LPC":"https://shop.example/privacy"}}]}}`
+
 // A measured search card that names two places: the article it is about, and the search page its header
 // and its button go to.
 const twoDestinationsJSON = `{"P":{"TP":"feed","ME":"#arcaea 검색","SID":"sharp","RF":"sharp_search",` +
@@ -37,8 +48,18 @@ const twoDestinationsJSON = `{"P":{"TP":"feed","ME":"#arcaea 검색","SID":"shar
 	`"THL":[{"TH":{"THU":"https://cdn.example/a.jpg","W":160,"H":80},"L":{"LPC":"https://wiki.example/w/Arcaea"}}],` +
 	`"BUL":[{"BU":{"T":"결과 더보기","SR":"both","TP":"more"},"L":{"LPC":"https://search.example/kakao?q=arcaea"}}]}}`
 
+// cardMessage builds the log a card arrives in. Measured, the log's own text and the card's `P.ME` are the
+// same string, so the helper reads its text from the fixture instead of inventing one.
 func cardMessage(attachment string) loco.ChatLog {
-	return loco.ChatLog{Type: loco.MsgAlimtalk, Text: "#example 검색", Attachment: attachment}
+	var doc struct {
+		P struct {
+			ME string `json:"ME"`
+		} `json:"P"`
+	}
+	if err := json.Unmarshal([]byte(attachment), &doc); err != nil {
+		panic(err)
+	}
+	return loco.ChatLog{Type: loco.MsgAlimtalk, Text: doc.P.ME, Attachment: attachment}
 }
 
 func TestACardCrossesAsItsTextAndItsLinks(t *testing.T) {
@@ -168,6 +189,49 @@ func TestTheThingACardIsAboutComesBeforeTheThingThatListedIt(t *testing.T) {
 		t.Errorf("the header row is a separate thing with its own address: %+v", card)
 	}
 }
+
+func TestTheFullestCopyOfTheWordsIsTheOneSent(t *testing.T) {
+	// Measured: the same words sit in `message`, `P.ME` and the card's title block. They are not
+	// guaranteed to be the same length, so the fullest one wins rather than a field chosen by name.
+	full := "전체 본문입니다. 개인정보 보호법에 따라 연 1회 안내를 보내드립니다."
+	teaser := "짧은 예고"
+	cases := []struct{ name, logText, cardText string }{
+		{"the body is only on the card", teaser, full},
+		{"the body is only on the log", full, teaser},
+	}
+	for _, c := range cases {
+		content, _ := channelContentOf(loco.ChatLog{Type: loco.MsgAlimtalk, Text: c.logText,
+			Attachment: `{"P":{"TP":"basic","ME":"` + c.cardText + `","SID":"x"},"C":{}}`})
+		if !strings.HasPrefix(content.Body, full) {
+			t.Errorf("%s: want the whole body, got %q", c.name, content.Body)
+		}
+	}
+}
+
+func TestAnActionOnlyKakaoTalkCanTakeIsSaidToBeThere(t *testing.T) {
+	content, extra := channelContentOf(cardMessage(addChannelCardJSON))
+	if !strings.Contains(content.FormattedBody, `<a href="https://shop.example/privacy">자세히 보기</a>`) {
+		t.Errorf("the button that does link out must still link: %s", content.FormattedBody)
+	}
+	if !strings.Contains(content.Body, channelFooter) {
+		t.Errorf("an add-channel button cannot be followed from here: %q", content.Body)
+	}
+	card := extraOf(t, extra)
+	btns, ok := card["buttons"].([]any)
+	if !ok || len(btns) != 2 {
+		t.Fatalf("both buttons are described: %+v", card)
+	}
+	first := btns[0].(map[string]any)
+	if first["action"] != "addch2" || !eq(first["primary"], true) {
+		t.Errorf("the one with no label is known by its action: %+v", first)
+	}
+	item, ok := card["item"].(map[string]any)
+	if !ok || item["kind"] == "" {
+		t.Errorf("the card's own prompt for that action is kept: %+v", card)
+	}
+}
+
+func eq(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) }
 
 func extraOf(t *testing.T, extra map[string]any) map[string]any {
 	t.Helper()

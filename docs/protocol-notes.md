@@ -507,6 +507,20 @@ button both pointed at `https://m.search.daum.net/kakao?…q=arcaea…` — tapp
 tapping the button opens the search page that listed it. A bridge that reads only `C.HD`/`C.BUL` sends the
 reader to the search page and loses the thing the card was about.
 
+**A card can arrive with no content at all, and that is the message.** One alimtalk carried
+`모바일에서 확인해주세요.` ("please check on mobile") in its `message`, in `P.ME` and in `C.TI.TD.T`, and the
+body was nowhere in the payload. What was sent instead was a template's handles: `ka: "p.5.7"`, `P.SDID`
+(a template id, with `{"templateCategory":"001003"}` inside it), `P.VENDOR` (`pfId`, `sendId`,
+`longTermMessage: false`), and `P.ALMH: {"T":"알림톡 도착","BGC":"FEE500"}` — the yellow badge the app draws.
+Another alimtalk, from the same sender class, carried 109 characters of real text, identically in all three
+places. So whether a body arrives is the sender's choice and not something the reader got wrong: a bridge
+should not pretend to expand a template it was not given, and should not treat the placeholder as its own
+failure.
+
+**The same words are repeated, and not always the same number of them.** `message`, `P.ME` and the title
+block all held the same text in every card measured. Because copies can differ in length between senders, a
+reader should take the fullest copy rather than trusting one field by name.
+
 Every pressable part *with* a link carries the same link object, whose address fields are six:
 
 ```text
@@ -519,12 +533,17 @@ what "that card opens something in the app instead of the browser" looks like on
 `"web"` beside the alimtalk card's URLs and was absent from the account card's same-shaped URLs, so a web
 target is recognised by the fields and never by that hint. `BU.SR` was `both` and `receiver`, `BU.TP` was
 `more`, and `BU.HL` marks the highlighted button. **A button may carry no link at all** — one of the two
-search cards had exactly that, which is a label whose action no observer here can see.
+search cards had exactly that, which is a label whose action no observer here can see. **A button may also
+carry no label at all and only an action**: `{"BU":{"TP":"addch2","HL":true}}`, which is "add this channel"
+and can only be done at Kakao; the words that go with it were on the title block, `TD.D`
+("채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기").
 
-What the bridge does with this: the text, then one Matrix link per destination the card names — the item
+What the bridge does with this: the text (the fullest of the copies, for the reason above), then one Matrix
+link per destination the card names — the item
 under the title the sender gave it, then the header, then each button — because a button *is* a label
 pointed at an address. Never the same address twice, even where a card points three parts at it. App-only
-targets are not turned into links, since there is no address for a client to open, and the card's artwork is
+targets and label-less action buttons are not turned into links, since there is nothing for a client to open
+or follow, and the card's artwork is
 not fetched; both stay in the event's `xyz.kakao.card` extra beside the sender's identity and the item's
 kind, and the message keeps the note that something was left out. Nothing in these cards needs a round trip
 back to Kakao, which is why a link is the honest representation and a bot-authored reaction affordance is

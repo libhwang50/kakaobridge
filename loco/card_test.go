@@ -169,6 +169,51 @@ func TestACardCanNameTwoDestinationsAndTheItemCarriesNoLink(t *testing.T) {
 	}
 }
 
+// A measured alimtalk whose body was never sent: every place the words could be says only this, and the
+// template is named instead (ka, P.SDID, P.VENDOR).
+const placeholderCard = `{"ka":"p.5.7","P":{"TP":"basic","ME":"모바일에서 확인해주세요.",` +
+	`"SID":"plusfriend_alimtalk","DID":"http://bizmessage/15/20261219-1","PC":true,"SE":true,"L":{},` +
+	`"SDID":"V1_A_T2545101_0_0","ALMH":{"T":"알림톡 도착","BGC":"FEE500"}},` +
+	`"C":{"TI":{"TD":{"T":"모바일에서 확인해주세요."}}}}`
+
+// The same vendor's card when the body *is* sent, plus a button that has no label and an action of its own.
+const bodyWithAddChannelCard = `{"P":{"TP":"basic","ME":"개인정보 이용 내역 안내","SID":"plusfriend_alimtalk",` +
+	`"DID":"http://bizmessage/15/2"},"C":{"TI":{"FT":true,"TD":{"T":"개인정보 이용 내역 안내",` +
+	`"D":"채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기"}},` +
+	`"BUL":[{"BU":{"TP":"addch2","HL":true}},` +
+	`{"BU":{"T":"자세히 보기","SR":"receiver"},` +
+	`"L":{"LMO":"https://shop.example/privacy","LPC":"https://shop.example/privacy"}}]}}`
+
+func TestACardWithNoWordsOfItsOwnIsStillACard(t *testing.T) {
+	card := mustCard(t, placeholderCard)
+	if card.Text != "모바일에서 확인해주세요." {
+		t.Errorf("the placeholder is what was sent, and it is the text: %q", card.Text)
+	}
+	if len(card.Buttons) != 0 || len(card.Images) != 0 || !card.Link.Empty() {
+		t.Errorf("there is nothing else in it: %+v", card)
+	}
+	if !CardHasUnbridged(card) {
+		t.Error("the card's own target is an in-app screen, so something is left out")
+	}
+}
+
+func TestAButtonThatOnlyKakaoTalkCanTakeIsNotInvisible(t *testing.T) {
+	card := mustCard(t, bodyWithAddChannelCard)
+	if len(card.Buttons) != 2 {
+		t.Fatalf("a label-less action button is a button: %+v", card.Buttons)
+	}
+	add := card.Buttons[0]
+	if add.Label != "" || add.Action != "addch2" || !add.Primary {
+		t.Errorf("its action is the only thing known about it: %+v", add)
+	}
+	if card.Item.Kind != "채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기" {
+		t.Errorf("the prompt for that action is on the title block: %+v", card.Item)
+	}
+	if !CardHasUnbridged(card) {
+		t.Error("even though its other button links out, this card is not whole")
+	}
+}
+
 func mustCard(t *testing.T, fixture string) *Card {
 	t.Helper()
 	card, ok := CardOf(chatLogWith(fixture))

@@ -70,9 +70,14 @@ func channelContentOf(cl loco.ChatLog) (*event.MessageEventContent, map[string]a
 		add(b.Label, b.Link.WebURL)
 	}
 
-	text := strings.TrimSpace(card.Text)
-	if text == "" {
-		text = strings.TrimSpace(cl.Text)
+	// Kakao repeats its words in several places on one card, and which place holds the whole of them is
+	// not stable across senders: measured, `message`, `P.ME` and `C.TI.TD.T` carried the same 109-character
+	// text for one notice and the same 13-character placeholder for another. So take the fullest of the
+	// copies rather than trusting a field by name; a sender that puts a teaser in one place and the body in
+	// another cannot then cut what the reader sees.
+	text := strings.TrimSpace(cl.Text)
+	if full := strings.TrimSpace(card.Text); len(full) > len(text) {
+		text = full
 	}
 	footer := ""
 	if loco.CardHasUnbridged(card) {

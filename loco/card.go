@@ -190,8 +190,8 @@ func CardOf(cl ChatLog) (*Card, bool) {
 			card.Images = append(card.Images, CardImage{URL: th.TH.THU, Width: th.TH.W, Height: th.TH.H, Link: linkOf(th.L)})
 		}
 		for _, b := range doc.C.BUL {
-			if b.BU.T == "" {
-				continue // a button with no label is nothing to say
+			if b.BU.T == "" && b.BU.TP == "" {
+				continue // neither a label nor an action: nothing here to describe
 			}
 			card.Buttons = append(card.Buttons, CardButton{
 				Label:   b.BU.T,
@@ -264,12 +264,9 @@ func CardHasUnbridged(card *Card) bool {
 		}
 	}
 	for _, b := range card.Buttons {
-		if !b.Link.Empty() && b.Link.WebURL == "" {
-			return true
-		}
-		if b.Link.Empty() && b.Action == "" {
-			// A labelled button with no target at all: the client would do something with it that we do
-			// not know, so the message cannot claim everything arrived.
+		// A button with no web address is an action only KakaoTalk can take, whatever its label says: one
+		// measured card has a button with no label at all and `TP:"addch2"` - "add this channel".
+		if b.Link.Empty() || b.Link.WebURL == "" {
 			return true
 		}
 	}
