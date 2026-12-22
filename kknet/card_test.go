@@ -30,6 +30,10 @@ const noticeWithLinkJSON = `{"P":{"TP":"basic","ME":"배송이 완료되었습�
 const appActionCardJSON = `{"P":{"TP":"Feed","ME":"계정 확인","SID":"talkserver","DID":"http://katalk.account"},` +
 	`"C":{"BUL":[{"BU":{"T":"확인하기"},"L":{"LCA":"kakaotalk://account"}}]}}`
 
+const welcomeCardJSON = `{"P":{"TP":"Feed","ME":"채널을 추가해 주셔서 감사합니다.",` +
+	`"SID":"plusfriend_welcome_message","DID":"profile_id=168415575"},` +
+	`"C":{"TI":{"TD":{"T":"","D":"채널을 추가해 주셔서 감사합니다.\n앞으로 다양한 소식을 받으실 수 있습니다."}}}}`
+
 // A measured notice: a body, a button that links out, and a button with no label whose action is to add
 // the channel.
 const addChannelCardJSON = `{"P":{"TP":"basic","ME":"개인정보 이용 내역 안내","SID":"plusfriend_alimtalk",` +
@@ -182,7 +186,7 @@ func TestTheThingACardIsAboutComesBeforeTheThingThatListedIt(t *testing.T) {
 		t.Errorf("one link to the article, got %d: %s", n, content.FormattedBody)
 	}
 	card := extraOf(t, extra)
-	if item, ok := card["item"].(map[string]any); !ok || item["text"] != "Arcaea - 위키" || item["kind"] != "웹문서" {
+	if item, ok := card["item"].(map[string]any); !ok || item["text"] != "Arcaea - 위키" || item["note"] != "웹문서" {
 		t.Errorf("what the card is about, and what the sender called it: %+v", card)
 	}
 	if header, ok := card["header"].(map[string]any); !ok || header["text"] != "arcaea" {
@@ -226,8 +230,29 @@ func TestAnActionOnlyKakaoTalkCanTakeIsSaidToBeThere(t *testing.T) {
 		t.Errorf("the one with no label is known by its action: %+v", first)
 	}
 	item, ok := card["item"].(map[string]any)
-	if !ok || item["kind"] == "" {
+	if !ok || item["note"] == "" {
 		t.Errorf("the card's own prompt for that action is kept: %+v", card)
+	}
+}
+
+// A welcome message after a channel was added: text only, with a reference for a target. Nothing of it is
+// left behind, so it must not apologise.
+func TestACardWithNothingToTapSaysNothingWasLeftOut(t *testing.T) {
+	content, extra := channelContentOf(loco.ChatLog{Type: loco.MsgPlus, Text: "채널을 추가해 주셔서 감사합니다.",
+		Attachment: welcomeCardJSON})
+	if strings.Contains(content.Body, channelFooter) {
+		t.Errorf("there was no button, no link and no image: %q", content.Body)
+	}
+	if !strings.HasPrefix(content.Body, "채널을 추가해 주셔서 감사합니다.") {
+		t.Errorf("the words cross: %q", content.Body)
+	}
+	card := extraOf(t, extra)
+	if card["target"] != "profile_id=168415575" {
+		t.Errorf("the reference is kept: %+v", card)
+	}
+	item, ok := card["item"].(map[string]any)
+	if !ok || item["note"] == "" {
+		t.Errorf("so are the words written under the missing title: %+v", card)
 	}
 }
 

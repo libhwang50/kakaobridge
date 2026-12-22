@@ -62,11 +62,13 @@ type CardImage struct {
 }
 
 // A block of the card that shows a thing and can be tapped: the item the card is about (`C.IMT`), or its
-// header row (`C.HD`). `Kind` is `TD.D`, the sender's own name for what the result is — measured: "웹문서"
-// (a web document) under a search result, empty elsewhere.
+// header row (`C.HD`). `Note` is `TD.D`, the line written under the title: measured as a short label for
+// what the result is ("웹문서", a web document), as the prompt for an action ("채널 추가하고…"), and as the
+// whole body of a welcome message whose title block had no title. So it is kept as it came, and no
+// meaning is read into it.
 type CardItem struct {
 	Text string
-	Kind string
+	Note string
 	Link CardLink
 }
 
@@ -165,13 +167,13 @@ func CardOf(cl ChatLog) (*Card, bool) {
 	}
 	if doc.C != nil {
 		if doc.C.HD != nil {
-			card.Header = CardItem{Text: doc.C.HD.TD.T, Kind: doc.C.HD.TD.D, Link: linkOf(doc.C.HD.L)}
+			card.Header = CardItem{Text: doc.C.HD.TD.T, Note: doc.C.HD.TD.D, Link: linkOf(doc.C.HD.L)}
 		}
 		if doc.C.IMT != nil {
-			card.Item = CardItem{Text: doc.C.IMT.TD.T, Kind: doc.C.IMT.TD.D}
+			card.Item = CardItem{Text: doc.C.IMT.TD.T, Note: doc.C.IMT.TD.D}
 		}
 		if card.Item.Text == "" && doc.C.TI != nil {
-			card.Item.Text, card.Item.Kind = doc.C.TI.TD.T, doc.C.TI.TD.D
+			card.Item.Text, card.Item.Note = doc.C.TI.TD.T, doc.C.TI.TD.D
 		}
 		if card.Item.Text != "" {
 			card.Title = card.Item.Text
@@ -274,16 +276,18 @@ func CardHasUnbridged(card *Card) bool {
 }
 
 // isAppScheme recognises the two whole-card targets that are not web addresses: `http://bizmessage/3/…`
-// (an alimtalk screen) and `http://katalk.…` (an in-app screen). Both name a host with no dot, which is
-// how they differ from every web `DID` measured here (m.search.daum.net, accounts.kakao.com). A card whose
-// own target is one of those cannot be opened from Matrix, and the message has to say so.
+// (an alimtalk screen) and `http://katalk.…` (an in-app screen). Both are absolute URLs naming a host with
+// no dot, which is how they differ from every web `DID` measured here (m.search.daum.net,
+// accounts.kakao.com). A target that is not an absolute URL is not something a person can tap: a welcome
+// message carried `profile_id=168415575`, which the client looks up rather than opens, and saying something
+// was left out over that would be wrong.
 func isAppScheme(target string) bool {
 	if target == "" {
 		return false
 	}
 	u, err := url.Parse(target)
-	if err != nil {
-		return true
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
 	}
-	return u.Host == "" || !strings.Contains(u.Host, ".")
+	return !strings.Contains(u.Host, ".")
 }

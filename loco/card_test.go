@@ -149,7 +149,7 @@ const twoDestinationsCard = `{"P":{"TP":"feed","ME":"#arcaea 검색","SID":"shar
 
 func TestACardCanNameTwoDestinationsAndTheItemCarriesNoLink(t *testing.T) {
 	card := mustCard(t, twoDestinationsCard)
-	if card.Item.Text != "Arcaea - 위키" || card.Item.Kind != "웹문서" {
+	if card.Item.Text != "Arcaea - 위키" || card.Item.Note != "웹문서" {
 		t.Errorf("the item block names what the card is about and what kind of thing it is: %+v", card.Item)
 	}
 	if !card.Item.Link.Empty() {
@@ -206,11 +206,33 @@ func TestAButtonThatOnlyKakaoTalkCanTakeIsNotInvisible(t *testing.T) {
 	if add.Label != "" || add.Action != "addch2" || !add.Primary {
 		t.Errorf("its action is the only thing known about it: %+v", add)
 	}
-	if card.Item.Kind != "채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기" {
+	if card.Item.Note != "채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기" {
 		t.Errorf("the prompt for that action is on the title block: %+v", card.Item)
 	}
 	if !CardHasUnbridged(card) {
 		t.Error("even though its other button links out, this card is not whole")
+	}
+}
+
+// A welcome message, as it arrived after a channel was added: the target is a reference the client looks
+// up, the title block has no title, and the words sit under it.
+const welcomeCard = `{"P":{"TP":"Feed","ME":"채널을 추가해 주셔서 감사합니다.",` +
+	`"SID":"plusfriend_welcome_message","DID":"profile_id=168415575"},` +
+	`"C":{"TI":{"TD":{"T":"","D":"채널을 추가해 주셔서 감사합니다.\n앞으로 다양한 소식을 받으실 수 있습니다."}}}}`
+
+func TestAReferenceTargetIsNotAnActionSomeoneCouldHaveTaken(t *testing.T) {
+	card := mustCard(t, welcomeCard)
+	if card.Target != "profile_id=168415575" {
+		t.Errorf("the reference is still recorded: %q", card.Target)
+	}
+	if card.Text != "채널을 추가해 주셔서 감사합니다." {
+		t.Errorf("the message line crosses as text: %q", card.Text)
+	}
+	if card.Item.Text != "" || card.Item.Note == "" {
+		t.Errorf("the words under an absent title are kept, not read as a title: %+v", card.Item)
+	}
+	if CardHasUnbridged(card) {
+		t.Error("this card has nothing a person could tap, so nothing was left out")
 	}
 }
 

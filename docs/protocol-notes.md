@@ -499,6 +499,13 @@ and all three have the same envelope:
 | `C.THL[]` | images, each with its own link | `{TH:{THU, W, H, LI}, L:{…}}` |
 | `C.BUL[]` | **the buttons** | `{BU:{T label, SR, TP, HL}, L:{…}}` |
 
+`TD.D` — the line written under a title — is three different things depending on the sender: a short label
+for what the result is (`"웹문서"`, a web document), the prompt for an action (`"채널 추가하고 이 채널의 마케팅
+메시지 등을 카카오톡으로 받기"` beside an add-channel button), and, on a welcome message whose title block had
+no title at all, the whole body. It is carried as it came and read as nothing: in particular it is never a
+source of the message text, because nothing in the card says which of the three a sender meant, and no
+measured body ever appeared only there.
+
 **A card can name two destinations, and where you tap decides which one is followed.** The payload's own
 address is `P.L`/`P.DID`: the card body, its item (`C.IMT`, which carries no link itself) and its artwork
 all go there. The header row and the buttons go wherever *they* were told to. Measured on a `#arcaea`
@@ -539,15 +546,16 @@ and can only be done at Kakao; the words that go with it were on the title block
 ("채널 추가하고 이 채널의 마케팅 메시지 등을 카카오톡으로 받기").
 
 What the bridge does with this: the text (the fullest of the copies, for the reason above), then one Matrix
-link per destination the card names — the item
-under the title the sender gave it, then the header, then each button — because a button *is* a label
-pointed at an address. Never the same address twice, even where a card points three parts at it. App-only
-targets and label-less action buttons are not turned into links, since there is nothing for a client to open
-or follow, and the card's artwork is
-not fetched; both stay in the event's `xyz.kakao.card` extra beside the sender's identity and the item's
-kind, and the message keeps the note that something was left out. Nothing in these cards needs a round trip
-back to Kakao, which is why a link is the honest representation and a bot-authored reaction affordance is
-not — that one would need the write path, still unmeasured (§12).
+link per destination the card names — the item under the title the sender gave it, then the header, then
+each button — because a button *is* a label pointed at an address. Never the same address twice, even where a
+card points three parts at it. App-only targets and label-less action buttons are not turned into links,
+since there is nothing for a client to open or follow, and the card's artwork is not fetched; all of them
+stay in the event's `xyz.kakao.card` extra beside the sender's identity and the line under the title, and the
+message says that something was left out. A card with nothing to tap says no such thing: a whole-card target
+may be a reference the client looks up (`profile_id=…`) rather than an address anyone could open, so it is
+the buttons, links and images that decide. Nothing in these cards needs a round trip back to Kakao for what
+does cross, which is why a link is the honest representation and a bot-authored reaction affordance is not —
+that one would need the write path, still unmeasured (§12).
 
 ## 12. Reactions
 

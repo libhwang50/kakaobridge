@@ -74,7 +74,9 @@ func channelContentOf(cl loco.ChatLog) (*event.MessageEventContent, map[string]a
 	// not stable across senders: measured, `message`, `P.ME` and `C.TI.TD.T` carried the same 109-character
 	// text for one notice and the same 13-character placeholder for another. So take the fullest of the
 	// copies rather than trusting a field by name; a sender that puts a teaser in one place and the body in
-	// another cannot then cut what the reader sees.
+	// another cannot then cut what the reader sees. The line under the title (`TD.D`) is deliberately not a
+	// candidate: it is a label, an action's prompt, and - in one welcome message - the body, and nothing in
+	// the card says which of those a given sender means. A body never arrives only there.
 	text := strings.TrimSpace(cl.Text)
 	if full := strings.TrimSpace(card.Text); len(full) > len(text) {
 		text = full
@@ -188,8 +190,8 @@ func cardExtra(card *loco.Card) map[string]any {
 		if i.Text != "" {
 			m["text"] = i.Text
 		}
-		if i.Kind != "" {
-			m["kind"] = i.Kind // what the sender calls the result: "웹문서" measured
+		if i.Note != "" {
+			m["note"] = i.Note // `TD.D`: a label ("웹문서"), an action's prompt, or a body - kept as it came
 		}
 		if l := link(i.Link); len(l) > 0 {
 			m["link"] = l
