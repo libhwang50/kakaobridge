@@ -72,6 +72,12 @@ The bot asks for your Kakao account id and password, then shows a 4-digit code t
 a device that is already signed in. When that is approved, the bridge starts a session, brings in your
 chat list, and invites you to the rooms.
 
+Logging in again reuses the login for the same Kakao account, identified by `userId`, `accountId`, or
+the canonical account number, even when the new registration has a different device UUID. The oldest
+matching row stays canonical. Its credential is rotated in place, other matching login rows are
+removed, and their portals are re-IDed or merged into the canonical rooms. A duplicate Matrix room
+that already exists is tombstoned into the room being kept; its duplicate login space is removed.
+
 ### With Docker
 
 ```dockerfile

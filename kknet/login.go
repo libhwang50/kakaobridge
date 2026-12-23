@@ -10,6 +10,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
+	"maunium.net/go/mautrix/bridgev2/status"
 
 	"github.com/libhwang50/kakaobridge/kakao"
 )
@@ -22,7 +23,9 @@ import (
 // the token pair). bridgev2 models that shape natively: a display_and_wait step whose display type is
 // "code", then Wait().
 //
-// The device id generated here becomes the login's permanent id. A device registered in the android
+// The first device id generated here becomes the login's permanent id. Later registrations for the
+// same Kakao account reuse the oldest matching row and rotate its device credential instead of adding
+// another login. A device registered in the android
 // namespace keeps working across session ends and can renew itself (docs/protocol-notes.md §4),
 // which is why storing the credential here - rather than re-registering on every start - is the point.
 // That durability ends when the account's main device approves *another* mobile registration: the
@@ -212,14 +215,31 @@ func (p *PasscodeLogin) complete(ctx context.Context) (*bridgev2.LoginStep, erro
 		Int64("kakao_user_id", meta.UserID).Str("agent", meta.Agent).
 		Bool("password_stored", meta.Password != "").
 		Msg("Kakao login obtained; storing it as a bridgev2 user login")
+	loginID := networkid.UserLoginID(meta.DeviceUUID)
+	stored, err := p.storedLogins(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("kknet: reading existing Kakao logins: %w", err)
+	}
+	canonical, duplicates := matchingLogins(stored, meta)
+	if canonical != nil {
+		p.conn.bridge.Log.Info().Str("existing_login", string(canonical.ID)).
+			Str("new_device", meta.DeviceUUID[:12]).Int64("kakao_user_id", meta.UserID).
+			Msg("Reusing the existing Kakao account login and rotating its device credential")
+		loginID = canonical.ID
+	}
 	ul, err := p.user.NewLogin(ctx, &database.UserLogin{
 		UserMXID:   p.user.MXID,
-		ID:         networkid.UserLoginID(meta.DeviceUUID),
+		ID:         loginID,
 		RemoteName: meta.DisplayAccount,
 		Metadata:   meta,
 	}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("kknet: saving the Kakao login: %w", err)
+	}
+	if len(duplicates) > 0 {
+		if err := p.dedupeAccountLogins(ctx, ul, duplicates); err != nil {
+			return nil, fmt.Errorf("kknet: deduplicating the Kakao account logins: %w", err)
+		}
 	}
 	// In the background, because bringing the chat list in means creating every portal room, and the
 	// login command should not sit on that. What the user gets instead is the bridge state message
@@ -233,6 +253,169 @@ func (p *PasscodeLogin) complete(ctx context.Context) (*bridgev2.LoginStep, erro
 			UserLogin:   ul,
 		},
 	}, nil
+}
+
+// sameKakaoAccount identifies the account independently of the device registration. A revocation
+// and re-registration changes DeviceUUID, but userId/accountId and the canonical account number stay
+// the same. Zero values are not matches: an old imported row may not have every identifier.
+func sameKakaoAccount(a, b *LoginMeta) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a.UserID != 0 && b.UserID != 0 && a.UserID == b.UserID {
+		return true
+	}
+	if a.AccountID != 0 && b.AccountID != 0 && a.AccountID == b.AccountID {
+		return true
+	}
+	acctA, acctB := internationalForm(a.Account), internationalForm(b.Account)
+	return acctA != "" && acctA == acctB
+}
+
+// matchingLogins finds the oldest login for the same Kakao account and returns the other matching
+// rows separately. Keeping the oldest row keeps the original portal receiver and its rooms.
+func matchingLogins(logins []*bridgev2.UserLogin, meta *LoginMeta) (canonical *bridgev2.UserLogin, duplicates []*bridgev2.UserLogin) {
+	var canonicalMeta *LoginMeta
+	for _, ul := range logins {
+		if ul == nil || ul.UserLogin == nil {
+			continue
+		}
+		old, ok := ul.Metadata.(*LoginMeta)
+		if !ok || !sameKakaoAccount(old, meta) {
+			continue
+		}
+		if canonical == nil || old.MintedAt < canonicalMeta.MintedAt ||
+			(old.MintedAt == canonicalMeta.MintedAt && ul.ID < canonical.ID) {
+			if canonical != nil {
+				duplicates = append(duplicates, canonical)
+			}
+			canonical, canonicalMeta = ul, old
+		} else {
+			duplicates = append(duplicates, ul)
+		}
+	}
+	return canonical, duplicates
+}
+
+// reusableLoginID is the small lookup used by tests and callers that only need the stable row id.
+func reusableLoginID(logins []*bridgev2.UserLogin, meta *LoginMeta) (networkid.UserLoginID, bool) {
+	canonical, _ := matchingLogins(logins, meta)
+	if canonical == nil {
+		return "", false
+	}
+	return canonical.ID, true
+}
+
+// dedupeAccountLogins merges every other login for the same Kakao account into canonical. ReIDPortal
+// moves a portal when the canonical room does not exist yet, or tombstones the duplicate Matrix room
+// when both exist. UserPortal rows are then pointed at the canonical login before the duplicate row
+// and its space are deleted.
+func (p *PasscodeLogin) dedupeAccountLogins(ctx context.Context, canonical *bridgev2.UserLogin, duplicates []*bridgev2.UserLogin) error {
+	// Stop every duplicate session before changing portal keys. Otherwise a push can recreate a source
+	// row while ReIDPortal is moving or tombstoning it.
+	for _, other := range duplicates {
+		if other == nil {
+			continue
+		}
+		if cached := p.conn.bridge.GetCachedUserLoginByID(other.ID); cached != nil && cached.Client != nil {
+			cached.Client.Disconnect()
+		}
+	}
+	for _, other := range duplicates {
+		if other == nil || other.ID == canonical.ID {
+			continue
+		}
+		portals, err := p.conn.bridge.DB.UserPortal.GetAllForLogin(ctx, other.UserLogin)
+		if err != nil {
+			return err
+		}
+		for _, up := range portals {
+			target := networkid.PortalKey{ID: up.Portal.ID, Receiver: canonical.ID}
+			if up.Portal != target {
+				result, _, err := p.conn.bridge.ReIDPortal(ctx, up.Portal, target)
+				if err != nil {
+					return err
+				}
+				if result == bridgev2.ReIDResultSourceDeleted || result == bridgev2.ReIDResultNoOp {
+					continue
+				}
+			}
+			// A previous duplicate may already have re-IDed this shared portal. Its user_portal
+			// receiver then equals target, and ReIDPortal rightly rejects source == target. The
+			// portal is already in the right place; only the membership row still needs migrating.
+			migrated := database.UserPortalFor(canonical.UserLogin, target)
+			if up.InSpace != nil && *up.InSpace {
+				migrated.InSpace = up.InSpace
+			}
+			if up.Preferred != nil && *up.Preferred {
+				migrated.Preferred = up.Preferred
+			}
+			migrated.LastRead = up.LastRead
+			if err := p.conn.bridge.DB.UserPortal.Put(ctx, migrated); err != nil {
+				return err
+			}
+		}
+		if err := p.reassignLoginReferences(ctx, canonical, other); err != nil {
+			return err
+		}
+		if err := p.deleteDuplicateLogin(ctx, other); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reassignLoginReferences keeps relay and queued backfill work attached to the surviving login.
+// Portal receiver updates already cascade through message, reaction, user_portal and parent keys.
+func (p *PasscodeLogin) reassignLoginReferences(ctx context.Context, canonical, other *bridgev2.UserLogin) error {
+	db := p.conn.bridge.DB.Portal.GetDB()
+	if _, err := db.Exec(ctx, `UPDATE portal SET relay_login_id=$3 WHERE bridge_id=$1 AND relay_login_id=$2`,
+		canonical.BridgeID, other.ID, canonical.ID); err != nil {
+		return err
+	}
+	_, err := db.Exec(ctx, `UPDATE backfill_task SET user_login_id=$3 WHERE bridge_id=$1 AND user_login_id=$2`,
+		canonical.BridgeID, other.ID, canonical.ID)
+	return err
+}
+
+// storedLogins includes rows whose clients could not be loaded at startup. bridgev2 omits those
+// from User.GetUserLogins, but they still occupy account numbers and portal receivers.
+func (p *PasscodeLogin) storedLogins(ctx context.Context) ([]*bridgev2.UserLogin, error) {
+	rows, err := p.conn.bridge.DB.UserLogin.GetAllForUser(ctx, p.user.MXID)
+	if err != nil {
+		return nil, err
+	}
+	logins := make([]*bridgev2.UserLogin, 0, len(rows))
+	for _, row := range rows {
+		if cached := p.conn.bridge.GetCachedUserLoginByID(row.ID); cached != nil {
+			logins = append(logins, cached)
+			continue
+		}
+		logins = append(logins, &bridgev2.UserLogin{
+			UserLogin: row, Bridge: p.conn.bridge, User: p.user, Log: p.user.Log,
+		})
+	}
+	return logins, nil
+}
+
+// deleteDuplicateLogin uses bridgev2's Delete for loaded rows so their sessions, caches, state and
+// space are cleaned up. An unloadable row has no BridgeState, so delete that database row directly.
+func (p *PasscodeLogin) deleteDuplicateLogin(ctx context.Context, other *bridgev2.UserLogin) error {
+	if cached := p.conn.bridge.GetCachedUserLoginByID(other.ID); cached != nil {
+		cached.Delete(ctx, status.BridgeState{StateEvent: status.StateLoggedOut}, bridgev2.DeleteOpts{
+			LogoutRemote: false, DontCleanupRooms: true,
+		})
+		return nil
+	}
+	if err := p.conn.bridge.DB.UserLogin.Delete(ctx, other.ID); err != nil {
+		return err
+	}
+	if other.SpaceRoom != "" {
+		if err := p.conn.bridge.Bot.DeleteRoom(ctx, other.SpaceRoom, false); err != nil {
+			other.Log.Warn().Err(err).Str("space_room", string(other.SpaceRoom)).Msg("Failed to delete duplicate login space")
+		}
+	}
+	return nil
 }
 
 // cleanAccount strips the separators people type (+82 10-1234-5678 -> 821012345678).
