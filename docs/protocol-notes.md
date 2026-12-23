@@ -422,6 +422,15 @@ from it:
 `m.in_reply_to` with nothing invented. `src_type` is the type of the quoted message, which need not be
 a text message.
 
+The outbound Android composer was measured separately. It sends one `WRITE` with `type: 26`,
+`noSeen: false`, `scope: 1`, and `silence: false`; its `extra` is the source object above, with
+`src_logId`, `src_userId`, `src_message`, `src_type`, and an empty `src_spoilers` array. The bridge
+reads the target through `chatLogByID` and calls `loco.WriteReply` once (`loco/reply.go`,
+`kknet/client.go`). The 100-UTF-16-unit source-preview limit is ported from mooo's MIT-licensed
+protocol code (`https://github.com/frrad/mooo`, `internal/protocol/chat/reply.go`); the basic Android
+request is measured, while a long Android preview remains a follow-up measurement. Media replies and
+formatted replies are refused until their combined attachment shapes are measured.
+
 **Styles are ranges beside the plain text.** A styled message still has plain `message` text; the styles
 travel next to it, in the attachment:
 
@@ -680,9 +689,9 @@ are not supported" rather than being half-implemented.
 
 ## 9. Sending: `WRITE` and `WRITEMEDIA`
 
-`loco/session.go`.
+`loco/session.go` and `loco/reply.go`.
 
-`WRITE` is a text message. The fields the client puts on the wire for one are `chatId`, `msgId`, `msg`,
+`WRITE` is a text message or a type-26 reply. The fields the client puts on the wire for one are `chatId`, `msgId`, `msg`,
 `type`, `noSeen`, `extra`, `scope`, `silence` — `extra` only when the message is styled (§8a). `msgId` is
 chosen by the client (`ClientMsgID`). `WRITEMEDIA` is the
 media commit and its body differs by kind — measured from the phone and re-verified with the bridge's

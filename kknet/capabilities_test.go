@@ -37,6 +37,12 @@ func TestCapabilitiesMatchWhatCanBeSent(t *testing.T) {
 		}
 	}
 
+	// Only text replies have a measured Android WRITE. Media replies and formatted replies remain
+	// refused in HandleMatrixMessage, so the room-level capability is partial rather than full.
+	if feats.Reply != event.CapLevelPartialSupport {
+		t.Errorf("text replies must be claimed as partial support, got level %d", feats.Reply)
+	}
+
 	// Formatting is claimed by the same rule: matrixStyle carries exactly these four marks into a Kakao
 	// WRITE, and styledHTML renders the same four back. Anything a Kakao bubble has no room for must not be
 	// claimed, or a client will offer the user a button that silently goes flat.

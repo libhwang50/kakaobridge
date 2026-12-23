@@ -552,6 +552,9 @@ func (c *Client) GetCapabilities(_ context.Context, _ *bridgev2.Portal) *event.R
 		"image/webp": event.CapLevelFullySupported,
 	}
 	return &event.RoomFeatures{
+		// Text replies are implemented with the measured type-26 WRITE. Media and formatted replies
+		// still need their own Android measurements, so the room-level claim is deliberately partial.
+		Reply: event.CapLevelPartialSupport,
 		Formatting: event.FormattingFeatureMap{
 			event.FmtBold:          event.CapLevelFullySupported,
 			event.FmtItalic:        event.CapLevelFullySupported,
@@ -594,6 +597,10 @@ func (c *Client) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMe
 	if err != nil {
 		return nil, err
 	}
+	hasReply := msg.ReplyTo != nil && msg.ReplyTo.ID != ""
+	if hasReply && msg.Content.MsgType != event.MsgText && msg.Content.MsgType != event.MsgNotice {
+		return nil, fmt.Errorf("kknet: only text replies are measured; this is %s", msg.Content.MsgType)
+	}
 	// A photo takes the upload path instead of a WRITE, and file/video/audio are named rather than
 	// guessed at, so the user is told what the bridge can do instead of seeing a dropped event. A
 	// Matrix sticker is sent as a photo: Kakao's own stickers come in as image attachments, so this is
@@ -612,11 +619,31 @@ func (c *Client) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMe
 	if err != nil {
 		return nil, err
 	}
+	var replyTarget *loco.ChatLog
+	if hasReply {
+		logID, parseErr := strconv.ParseInt(string(msg.ReplyTo.ID), 10, 64)
+		if parseErr != nil || logID <= 0 {
+			return nil, fmt.Errorf("kknet: reply target %q is not a Kakao log id", msg.ReplyTo.ID)
+		}
+		target, readErr := c.chatLogByID(ctx, chatID, logID)
+		if readErr != nil {
+			return nil, fmt.Errorf("kknet: cannot resolve reply target %d: %w", logID, readErr)
+		}
+		replyTarget = &target
+		if styles.Any() {
+			return nil, fmt.Errorf("kknet: formatted replies need a measured combined extra field")
+		}
+	}
 	sess := c.session()
 	if sess == nil {
 		return nil, fmt.Errorf("kknet: not connected to KakaoTalk right now; try again in a moment")
 	}
-	f, err := sess.WriteRaw(chatID, text, loco.WriteExtra(styles), loco.ClientMsgID())
+	var f loco.Frame
+	if replyTarget != nil {
+		f, err = sess.WriteReply(chatID, text, *replyTarget, loco.ClientMsgID())
+	} else {
+		f, err = sess.WriteRaw(chatID, text, loco.WriteExtra(styles), loco.ClientMsgID())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("kknet: sending to Kakao: %w", err)
 	}
