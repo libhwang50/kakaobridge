@@ -557,6 +557,29 @@ the buttons, links and images that decide. Nothing in these cards needs a round 
 does cross, which is why a link is the honest representation and a bot-authored reaction affordance is not —
 that one would need the write path, still unmeasured (§12).
 
+## 8c. Info Talk approval on PC/secondary devices
+
+A hidden alimtalk can carry a footer, **Check Info Talk on PC/Secondary Device**, on a secondary device.
+Tapping it asks: “Allow Info Talk messages to appear on your PC/secondary device?” Approval is
+account-wide and cannot be hidden again. The Android client's `PlusFriendMessageManager` calls the
+following two endpoints; the path parameter is the **account user id**, not the chat room id.
+
+```text
+GET  /client/subDevice/<userId>
+POST /client/subDevice/show/<userId>     # empty body
+Host: bzm-capi.kakao.com
+Authorization: <access_token>-<device_uuid>
+A: android/<version>/<language>
+User-Agent: KT/<version> An/<os-version> <language>
+```
+
+The startup read answers `{"code":"0000","subDeviceVisible":true}` when approval has already been
+given. Approval answers `{"code":"0000"}`; these responses use `code`, not the usual `status` field.
+`kakao.SubDeviceVisible` and `kakao.ShowInfoTalkOnSubDevice` implement the measured shapes.
+`kknet.ensureInfoTalkOnSubDevice` runs after a successful LOCO login: it reads visibility first and
+posts approval only when it is false. Success is remembered for that login; a failed call is logged
+and retried on reconnect, without preventing message conversion.
+
 ## 12. Reactions
 
 `kakao/reactions.go`, `kknet/reactions.go`.

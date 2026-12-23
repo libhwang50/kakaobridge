@@ -78,6 +78,10 @@ type Client struct {
 	// directMediaWarned keeps a direct-media failure to one warning per session instead of one per media
 	// message; every such message still bridges, by copying the media as before.
 	directMediaWarned bool
+	// Info Talk approval is account-wide. Check it once per login; a failed check is retried on the
+	// next reconnect rather than on every message.
+	infoTalkMu   sync.Mutex
+	infoTalkDone bool
 }
 
 var (
@@ -317,12 +321,13 @@ func (c *Client) LogoutRemote(ctx context.Context) {
 
 func (c *Client) rest() *kakao.Client {
 	return kakao.New(kakao.Auth{
-		Token:    c.meta.AccessToken,
-		DeviceID: c.meta.DeviceUUID,
-		Agent:    c.meta.Agent,
-		Version:  c.meta.AppVer,
-		Platform: platformOf(c.meta.Agent),
-		Lang:     c.meta.Language,
+		Token:     c.meta.AccessToken,
+		DeviceID:  c.meta.DeviceUUID,
+		Agent:     pick(c.meta.Agent, c.conn.cfg.Agent),
+		Version:   pick(c.meta.AppVer, c.conn.cfg.AppVer),
+		OSVersion: pick(c.meta.DeviceOS, c.conn.cfg.Device.OSVersion),
+		Platform:  platformOf(pick(c.meta.Agent, c.conn.cfg.Agent)),
+		Lang:      c.meta.Language,
 	})
 }
 
@@ -331,6 +336,42 @@ func platformOf(agent string) string {
 		return "An"
 	}
 	return "Wd"
+}
+
+// ensureInfoTalkOnSubDevice performs the two calls measured from the Android client: read the
+// account's sub-device visibility, and approve it only when it is still hidden. The mutex makes
+// concurrent reconnects share one attempt; success is remembered for the life of this login.
+func (c *Client) ensureInfoTalkOnSubDevice(ctx context.Context) {
+	agent := pick(c.meta.Agent, c.conn.cfg.Agent)
+	if agent != "android" || c.meta.UserID == 0 {
+		return
+	}
+	c.infoTalkMu.Lock()
+	defer c.infoTalkMu.Unlock()
+	if c.infoTalkDone {
+		return
+	}
+	rest := c.rest()
+	visible, err := rest.SubDeviceVisible(ctx, c.meta.UserID)
+	if err != nil {
+		c.login.Log.Warn().Err(err).Int64("user_id", c.meta.UserID).
+			Msg("Could not read Kakao Info Talk sub-device visibility")
+		return
+	}
+	if visible {
+		c.infoTalkDone = true
+		c.login.Log.Info().Int64("user_id", c.meta.UserID).
+			Msg("Kakao Info Talk is already enabled on PC/secondary devices")
+		return
+	}
+	if err := rest.ShowInfoTalkOnSubDevice(ctx, c.meta.UserID); err != nil {
+		c.login.Log.Warn().Err(err).Int64("user_id", c.meta.UserID).
+			Msg("Could not enable Kakao Info Talk on PC/secondary devices")
+		return
+	}
+	c.infoTalkDone = true
+	c.login.Log.Info().Int64("user_id", c.meta.UserID).
+		Msg("Enabled Kakao Info Talk on PC/secondary devices")
 }
 
 // GetUserID is the remote id of this login; Kakao identities are numeric user ids.

@@ -20,12 +20,13 @@ const base = "https://katalk.kakao.com/"
 
 // Auth is the credential the bridge owns (the token material inside loco.Auth).
 type Auth struct {
-	Token    string // access_token
-	DeviceID string // device_uuid
-	Agent    string // "win32" | "android"
-	Version  string // client version to announce, e.g. "26.9.1"
-	Platform string // "Wd" (windows) | "An" (android): part of the client User-Agent
-	Lang     string // "ko"
+	Token     string // access_token
+	DeviceID  string // device_uuid
+	Agent     string // "win32" | "android"
+	Version   string // client version to announce, e.g. "26.9.1"
+	OSVersion string // Android OS version for the client User-Agent (for example "16" or "17")
+	Platform  string // "Wd" (windows) | "An" (android): part of the client User-Agent
+	Lang      string // "ko"
 }
 
 // Client talks to one agent namespace of the gateway.

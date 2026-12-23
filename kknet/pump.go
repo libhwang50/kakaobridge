@@ -115,6 +115,7 @@ func (c *Client) startSession(ctx context.Context) (int, error) {
 	c.pumpStop = cancel
 	c.mu.Unlock()
 	go c.pump(pumpCtx, sess)
+	go c.ensureInfoTalkOnSubDevice(pumpCtx)
 
 	c.ingestChatList(ctx, state)
 	return len(state.Rooms), nil
