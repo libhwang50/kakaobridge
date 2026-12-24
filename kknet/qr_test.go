@@ -39,15 +39,19 @@ func TestQRLoginIsRegisteredAlongsidePasscode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := process.(*QRLogin); !ok {
+	qrProcess, ok := process.(*QRLogin)
+	if !ok {
 		t.Fatalf("QR flow returned %T", process)
+	}
+	if !qrProcess.qr {
+		t.Fatal("QR login did not mark its token pair as QR-issued")
 	}
 	if _, err := conn.CreateLogin(context.Background(), &bridgev2.User{}, "not-a-flow"); err == nil {
 		t.Fatal("unknown flow was accepted")
 	}
 }
 
-func TestQRLoginShowQRUsesCredentialsAndPreservesRelativePayload(t *testing.T) {
+func TestQRLoginNeedsNoCredentialsAndPreservesRelativePayload(t *testing.T) {
 	const payload = "/talk/account/qrCodeLogin/info.json?id=synthetic+id%3D"
 	var generateBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,14 +66,10 @@ func TestQRLoginShowQRUsesCredentialsAndPreservesRelativePayload(t *testing.T) {
 	conn := qrTestConnector()
 	conn.authBaseURL = srv.URL
 	conn.cfg.AskForCredentials = true
+	conn.cfg.Account = "821012345678"
+	conn.cfg.Password = "hunter2" // a placeholder must not become the QR credential
 	q := newQRLogin(conn, &bridgev2.User{})
-	credentialStep, err := q.Start(context.Background())
-	if err != nil || credentialStep == nil || credentialStep.StepID != StepIDCredentials {
-		t.Fatalf("credential step = %+v, %v", credentialStep, err)
-	}
-	step, err := q.SubmitUserInput(context.Background(), map[string]string{
-		"account": "01012345678", "password": "synthetic-password",
-	})
+	step, err := q.Start(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +78,8 @@ func TestQRLoginShowQRUsesCredentialsAndPreservesRelativePayload(t *testing.T) {
 		step.DisplayAndWaitParams.Data != payload || !step.DisplayAndWaitParams.CanCancel {
 		t.Fatalf("QR step = %+v", step)
 	}
-	if q.auth.Account != "01012345678" || q.auth.Password != "synthetic-password" {
-		t.Fatalf("QR credentials = %q / %q", q.auth.Account, q.auth.Password)
+	if q.auth.Account != "" || q.auth.Password != "" {
+		t.Fatalf("QR must not inherit account/password: %q / %q", q.auth.Account, q.auth.Password)
 	}
 	if generateBody["previousId"] != nil {
 		t.Errorf("unexpected previousId = %v", generateBody["previousId"])
@@ -117,6 +117,35 @@ func TestQRLoginReloginUsesStoredCredential(t *testing.T) {
 	}
 	if generateBody["previousId"] != nil {
 		t.Errorf("previousId = %v", generateBody["previousId"])
+	}
+}
+
+func TestQRLoginReloginDoesNotPromptForMissingPassword(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"status":0,"url":"/talk/account/qrCodeLogin/info.json?id=no-password","remainingSeconds":58}`)
+	}))
+	defer srv.Close()
+	conn := qrTestConnector()
+	conn.authBaseURL = srv.URL
+	conn.cfg.AskForCredentials = true
+	conn.cfg.Password = "hunter2"
+	q := newQRLogin(conn, &bridgev2.User{})
+	meta := &LoginMeta{Agent: "android", Account: "821012345678", AppVer: "26.9.2", Language: "en"}
+	step, err := q.StartWithParams(context.Background(), bridgev2.LoginStartParams{
+		Override: loginForDedupeTest("token-only", meta),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step == nil || step.StepID != StepIDQR || q.auth.Password != "" {
+		t.Fatalf("token-only QR re-login prompted or inherited a password: %+v / %q", step, q.auth.Password)
+	}
+}
+
+func TestQRLoginRenewalRequiresAuthorizationWithoutPassword(t *testing.T) {
+	c := &Client{meta: &LoginMeta{QR: true}}
+	if err := c.renewCredential(context.Background()); !errors.Is(err, errQRLoginRequired) {
+		t.Fatalf("renewal error = %v, want errQRLoginRequired", err)
 	}
 }
 

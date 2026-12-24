@@ -57,9 +57,14 @@ The Android QR flow is implemented by `kakao/qr.go` and driven by `kknet/qr.go`:
   or expires. Polling intervals and remaining windows come from the response rather than a fixed
   timeout.
 
-The account and password are still requested when the configuration requires them: QR generation does
-not need the password, but a registered Android device renews with `login.json` + the password. QR
-re-login therefore reuses the stored credential and rotates the device id instead of asking again.
+QR login does **not** request an account id or password, including on the first login. Its issued
+token pair is used directly for the initial LOCO session. The login is marked as QR-created; if a
+later renewal is needed and no password was stored, the bridge asks the user to run `login qr` again
+instead of calling `login.json` with an unrelated config placeholder. Re-login can reuse an older
+stored password when one exists, but never prompts for one.
+
+The passcode flow still requests the account id and password when required: it uses them for device
+registration and for the registered device's `login.json` renewal.
 
 ## 3. Namespaces: `android` and `win32` are different clients
 
@@ -88,8 +93,10 @@ namespaces.
 `kknet/client.go`, `kknet/login.go`, `kakao/auth.go`.
 
 * A **registered** android device re-mints its token pair with `login.json` and the **account
-  password**. That is why the bridge keeps the password it was given (in `LoginMeta` in the database):
-  without it, a login cannot survive a session end. There is no refresh token in the OAuth sense.
+  password**. That is why the passcode flow keeps the password it was given (in `LoginMeta` in the
+  database): without it, a login cannot survive a session end. There is no refresh token in the OAuth
+  sense. QR-created logins skip the initial `login.json` renewal and use their QR pair directly; if a
+  later renewal is required without a stored password, they need a fresh QR authorization.
 * **One mobile sub-device per account.** Approving a second mobile device replaces the first; the
   replaced device then answers `login.json` with **`-100`**. This is also why wiping the bridge's
   database and re-running the passcode flow fails — the slot is still held. `network.tokens_file`

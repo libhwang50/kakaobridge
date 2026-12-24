@@ -118,6 +118,13 @@ func (c *Client) startSession(ctx context.Context) (int, error) {
 	go c.ensureInfoTalkOnSubDevice(pumpCtx)
 
 	c.ingestChatList(ctx, state)
+	// A QR-created login reaches this point without the password-based
+	// renewal that used to mark the client logged in. A live LOCO session is
+	// sufficient for every login method, so record that state here as well.
+	c.mu.Lock()
+	c.loggedIn = true
+	c.lastErr = ""
+	c.mu.Unlock()
 	return len(state.Rooms), nil
 }
 
@@ -745,6 +752,13 @@ func (c *Client) reconnect(ctx context.Context) {
 				}
 				if rerr := c.renewCredential(ctx); rerr != nil {
 					renewed = true
+					if errors.Is(rerr, errQRLoginRequired) {
+						c.login.BridgeState.Send(status.BridgeState{
+							StateEvent: status.StateBadCredentials,
+							Message:    "This QR login has no stored account password. Run login qr again to authorize a fresh credential.",
+						})
+						return
+					}
 					if credentialIsDead(rerr) {
 						c.login.BridgeState.Send(status.BridgeState{
 							StateEvent: status.StateBadCredentials,

@@ -53,9 +53,8 @@ const (
 
 // Config is the network section of the bridge config file.
 type Config struct {
-	// Account and Password are used when the bridge logs an account in without asking for them in
-	// chat. Kakao's registration and renewal flows need the account password; this is the same
-	// credential a Kakao client sends (docs/protocol-notes.md §2).
+	// Account and Password are used by the passcode flow and by renewal of non-QR logins. QR login
+	// needs neither and uses its issued token pair directly (docs/protocol-notes.md §2).
 	Account  string `yaml:"account"`
 	Password string `yaml:"password"`
 
@@ -76,9 +75,9 @@ type Config struct {
 	AccountForm string       `yaml:"account_form"`
 	Device      DeviceConfig `yaml:"device"`
 
-	// AskForCredentials makes either registration flow ask for the account id and password in the
-	// management room instead of taking them from this file. Either way the password is kept
-	// afterwards (in LoginMeta): Kakao's self-renewal is a login.json call with the account *password*, so a login
+	// AskForCredentials makes the passcode flow ask for the account id and password in the management
+	// room instead of taking them from this file. QR login never asks for them. The passcode password
+	// is kept afterwards (in LoginMeta): Kakao's self-renewal is a login.json call with the account *password*, so a login
 	// that lost it cannot renew itself. In chat the password is also plainly visible in the room -
 	// the framework does not redact user_input answers - so this is a trade, not a win.
 	AskForCredentials bool `yaml:"ask_for_credentials"`
@@ -157,7 +156,7 @@ func (c *Config) Fill() {
 // win32 the international one (docs/protocol-notes.md §2, verified from both clients).
 func (c *Config) accountID() string { return c.formOf(c.Account) }
 
-// needsCredentialInput decides whether the login flow asks for the account in chat. Credentials in the
+// needsCredentialInput decides whether the passcode flow asks for the account in chat. Credentials in the
 // config are a convenience for the single-account case; the chat path is the normal one and the only
 // one that works for a second Matrix user.
 func (c *Config) needsCredentialInput() bool {
@@ -209,10 +208,14 @@ type LoginMeta struct {
 	Agent      string `json:"agent"`
 	Account    string `json:"account"`
 	DeviceUUID string `json:"device_uuid"`
-	// Password is the account password this login was created with. Kakao renews a registered device
-	// with login.json plus the account password (docs/protocol-notes.md §4), so it belongs to the
-	// credential, not just to the login ceremony: treat the user_login table as secret material.
+	// Password is the account password this login was created with. Passcode logins retain it for
+	// login.json renewal (docs/protocol-notes.md §4). QR logins do not need or prompt for it; an
+	// existing password may be reused when a QR re-login rotates an older credential.
 	Password string `json:"password,omitempty"`
+	// QR records that the token pair came from qrCodeLogin/login rather than login.json. A fresh QR
+	// pair can open LOCO directly; if a later renewal is needed without a stored password, the user
+	// must authorize the QR flow again.
+	QR bool `json:"qr,omitempty"`
 
 	AccessToken    string `json:"access_token,omitempty"`
 	RefreshToken   string `json:"refresh_token,omitempty"`
@@ -352,8 +355,8 @@ func (c *Connector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
 func (c *Connector) GetConfig() (string, any, configupgrade.Upgrader) {
 	example := fmt.Sprintf(`# KakaoTalk network config.
 account: "821012345674"   # Kakao account id, international form; needed when a user logs in without typing it in chat
-password: "hunter2"       # the account password; registration and login.json renewal need it
-ask_for_credentials: false # true = either login flow asks for account+password in the management room
+password: "hunter2"       # the account password; the passcode flow and login.json renewal need it
+ask_for_credentials: false # true = the passcode flow asks for account+password in the management room
 agent: android            # android = registered mobile sub-device (durable); win32 = PC client (session-only)
 app_version: 26.9.1       # must match the client build that minted the tokens
 language: ko

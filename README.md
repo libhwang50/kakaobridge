@@ -11,10 +11,11 @@ Windows clients (`loco`, `kakao`, `media`). On the Matrix side it is an ordinary
 portals, ghosts, encryption, the management room and provisioning come from `bridgev2` rather than
 from this repository.
 
-Signing in registers the bridge as a **mobile sub-device** of your Kakao account: it shows a 4-digit
-code, you type that code in KakaoTalk on a device that is already signed in, and the bridge then holds
-a credential it can renew by itself. That is also the constraint to know up front — Kakao allows **one
-mobile sub-device per account**, so one Kakao account can be bridged by one bridge instance.
+Signing in registers the bridge as a **mobile sub-device** of your Kakao account. You approve the
+registration on a device that is already signed in to KakaoTalk, and the bridge then holds a credential
+it can renew by itself. That is also the constraint to know up front — Kakao allows **one mobile
+sub-device per account**, so one Kakao account can be bridged by one bridge instance. Choose the
+passcode or QR flow under [Logging in](#logging-in).
 
 ## What bridges today
 
@@ -27,7 +28,7 @@ mobile sub-device per account**, so one Kakao account can be bridged by one brid
 | where the media bytes live | ✅ copied into your homeserver by default; with `direct_media` enabled a photo, video, voice note, file or profile avatar instead keeps an address at Kakao and is fetched from there when someone views it, so nothing is stored twice and a signed URL expiring stops mattering (stickers stay copied: their bytes have to be decrypted before a client can see them) | — |
 | captions | — | ⚠️ Kakao has no caption on a photo, so a Matrix caption arrives as its own message |
 | read receipts | ✅ (`m.read`) | ❌ not implemented |
-| replies | ✅ (`m.in_reply_to` — Kakao keeps the quote out of the text and points at the message it quotes) | ❌ not implemented |
+| replies | ✅ (`m.in_reply_to` — Kakao keeps the quote out of the text and points at the message it quotes) | ⚠️ text replies are implemented; media and formatted replies are refused |
 | edits | ✅ (an edit of that same message; Kakao pushes the whole new text) | ❌ not implemented |
 | deletions | ⚠️ applied when that chat's history is read again — Kakao sends no push for a delete | ❌ not implemented |
 | text styles (bold, italic, strikethrough, spoilers) | ✅ (Kakao keeps them as ranges beside the plain text) | ✅ the marks in the message's HTML are read and sent as those ranges, so Markdown typed in a Matrix client shows up styled in Kakao |
@@ -47,7 +48,7 @@ are mautrix features and work here as they do in other bridgev2 bridges.
 * A homeserver with appservice support (Tuwunel, Synapse, …).
 * PostgreSQL — that is what this bridge is developed and run against; mautrix also speaks SQLite and
   it should work, but it is not tested here.
-* A Kakao account, and one device already signed in to KakaoTalk where you can type the 4-digit code.
+* A Kakao account, and one device already signed in to KakaoTalk where you can approve the login.
 * Go 1.27 or Docker.
 
 ## Getting started
@@ -62,21 +63,9 @@ $EDITOR config.yaml                          # database, homeserver, and the net
 
 Install `registration.yaml` into your homeserver the usual way
 (see [registering appservices](https://docs.mau.fi/bridges/general/registering-appservices.html)), then
-start the bridge and open a DM with the bot:
-
-```
-login
-```
-
-The bot asks for your Kakao account id and password, then shows a 4-digit code to type in KakaoTalk on
-a device that is already signed in. When that is approved, the bridge starts a session, brings in your
-chat list, and invites you to the rooms.
-
-Logging in again reuses the login for the same Kakao account, identified by `userId`, `accountId`, or
-the canonical account number, even when the new registration has a different device UUID. The oldest
-matching row stays canonical. Its credential is rotated in place, other matching login rows are
-removed, and their portals are re-IDed or merged into the canonical rooms. A duplicate Matrix room
-that already exists is tombstoned into the room being kept; its duplicate login space is removed.
+start the bridge and open a DM with the bot, then choose `login passcode` or `login qr` as described in
+[Logging in](#logging-in). When the login is approved, the bridge starts a session, brings in your chat
+list, and invites you to the rooms.
 
 ### With Docker
 
@@ -101,8 +90,8 @@ writes the example config to disk with `--generate-example-config`.
 
 | key | default | what it does |
 |---|---|---|
-| `ask_for_credentials` | `false` | the login flow asks for account id and password in the management room. Either way they are needed: if they are not in the config, the bridge asks. With `false` and both set here, a second Matrix user cannot log in. |
-| `account` / `password` | — | your Kakao account. The password is not only for the first login: Kakao renews a **registered** device with the account password, so the bridge needs it to keep the session alive. It is stored in the database against your login. |
+| `ask_for_credentials` | `false` | the passcode flow asks for account id and password in the management room. The passcode flow needs them if they are not in the config; QR login never asks. With `false` and both set here, a second Matrix user cannot use the passcode flow. |
+| `account` / `password` | — | your Kakao account for the passcode flow and non-QR renewal. Kakao renews a **registered** device with the account password, so the bridge stores it against that login. QR login does not need either value. |
 | `agent` | `android` | `android` registers a durable mobile sub-device that can renew itself; `win32` is the PC-client namespace, whose sessions are throwaway. There is no reason to use `win32` unless you are experimenting. |
 | `app_version` | `26.9.1` | the client build to announce. It must match the build the device was registered with; Kakao rejects a mismatch. This is also the build the protocol was measured against — if Kakao changes something, this is the first thing to check. |
 | `device.name` | `kakaobridge` | what your account's device list shows on the phone. |
@@ -111,7 +100,7 @@ writes the example config to disk with `--generate-example-config`.
 
 ## Logging in
 
-Choose the registration flow explicitly now that both are available:
+Choose the registration flow explicitly:
 
 ```text
 !kakaotalk login passcode
@@ -119,11 +108,18 @@ Choose the registration flow explicitly now that both are available:
 !kakaotalk relogin <login-id> qr
 ```
 
-`passcode` shows a four-digit code to type on the main phone. `qr` shows Kakao's QR challenge and
-then shows the phone's passcode when it asks for one. If credentials are not already available, the
-management room asks for the account and password as well; the password is retained for Android's
-`login.json` renewal. Re-login reuses the stored credential and the existing account/portal login
-row.
+`passcode` shows a four-digit code to type on the main phone and asks for the account and password
+when they are needed. `qr` shows Kakao's QR challenge and then shows the phone's passcode when it
+asks for one; it does **not** ask for the Kakao account id or password, even on the first login. The
+QR-issued pair opens the session directly. If a later passwordless renewal is needed, run `login qr`
+again.
+
+Re-login reuses the login for the same Kakao account, identified by `userId`, `accountId`, or the
+canonical account number, even when the new registration has a different device UUID. The oldest
+matching row stays canonical, and any older stored credential is reused. Its credential is rotated in
+place, other matching login rows are removed, and their portals are re-IDed or merged into the canonical
+rooms. A duplicate Matrix room that already exists is tombstoned into the room being kept; its duplicate
+login space is removed.
 
 The bot's Matrix display name and avatar are mautrix's `appservice.bot.displayname` /
 `appservice.bot.avatar` (an `mxc://` URI; `remove` clears it). A default avatar ships with the bridge;
@@ -136,7 +132,7 @@ The bridge reports its state to the management room (`CONNECTED`, `TRANSIENT_DIS
 
 * **`status 12`** — Kakao did not accept the account id or password. Usually a stale `network.password`.
 * **`-100`** — the device is no longer usable: it was deregistered, or the account approved *another*
-  mobile device and this one was replaced. Re-run `login`.
+  mobile device and this one was replaced. Re-run `login passcode` or `login qr`.
 * **`KICKOUT`** — something else started a session with the same device credential. One session per
   device, so stop the other one (running `cmd/locoprobe` with your bridge's tokens will do exactly
   this).
@@ -172,9 +168,9 @@ follows is what their repositories said on 2026-11-05; ask them for their curren
 
 - **[mooo](https://github.com/frrad/mooo)** (MIT) — another mautrix bridgev2 KakaoTalk bridge with
   its own LOCO implementation and a large body of protocol research written against owned test
-  accounts. It bridges message reactions and replies with attachments, which this bridge does not.
-  This one bridges Kakao's text styles in both directions and names an Open Chat room the account
-  owns, which mooo has not reached yet.
+  accounts. It bridges message reactions and replies with attachments; this bridge supports text
+  replies, but not those attachment replies. This one bridges Kakao's text styles in both directions and
+  names an Open Chat room the account owns, which mooo has not reached yet.
 - **[kakao-beeper](https://github.com/RealLunarProductions/kakao-beeper)** (MIT) — a small bridgev2
   connector for Beeper that keeps the Kakao session in a Node sidecar built on
   [agent-messenger](https://github.com/agent-messenger/agent-messenger), for when you would rather

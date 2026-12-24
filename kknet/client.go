@@ -106,7 +106,7 @@ func NewClient(c *Connector, login *bridgev2.UserLogin, meta *LoginMeta) *Client
 	}
 }
 
-// Connect re-mints the token pair (the refresh path we verified; renew_token.json does not work -
+// Connect re-mints non-QR token pairs (the refresh path we verified; renew_token.json does not work -
 // docs/protocol-notes.md §4). NetworkAPI.Connect must not return an error: connection problems are
 // reported through BridgeState, which is what the management room and the user's status room show.
 func (c *Client) Connect(ctx context.Context) {
@@ -118,39 +118,46 @@ func (c *Client) Connect(ctx context.Context) {
 
 	c.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnecting})
 
-	// Kakao renews a registered device with the account *password*. A login that has none (one
-	// imported from a token file, on a bridge that does not put it in the config) cannot renew
-	// itself, and the gateway's answer is an unhelpful status 30 - say what is actually missing.
-	if c.meta.Password == "" && c.conn.cfg.Password == "" {
-		c.mu.Lock()
-		c.loggedIn = false
-		c.lastErr = "no account password stored for this login"
-		c.mu.Unlock()
-		c.login.BridgeState.Send(status.BridgeState{
-			StateEvent: status.StateBadCredentials,
-			Message: "This login has no stored account password, so Kakao cannot renew it. " +
-				"Run login again (the password can be given in chat), or set network.password.",
-		})
-		return
-	}
-
-	if err := c.renewCredential(ctx); err != nil {
-		var se *kakao.StatusError
-		c.mu.Lock()
-		c.loggedIn = false
-		c.lastErr = err.Error()
-		c.mu.Unlock()
-		ev := status.StateUnknownError
-		msg := fmt.Sprintf("Kakao login failed: %s", err)
-		if ok := asStatus(err, &se); ok && se.Status == -100 {
-			// -100 for a device that was registered before means the identity is no longer usable:
-			// only a new passcode approval fixes it, so ask the user rather than retry forever.
-			ev = status.StateBadCredentials
-			msg = "Kakao no longer accepts this device (it was deregistered, or its session ended " +
-				"and it was never registered). Run login again to verify it on your phone."
+	// A QR-issued pair is already a complete session credential. Do not call
+	// login.json merely to open the first LOCO session: QR login deliberately
+	// has no account id or password. Passcode and imported logins retain the
+	// existing renewal behavior below.
+	if !c.meta.QR {
+		// Kakao renews a registered device with the account *password*. A login
+		// that has none (one imported from a token file, on a bridge that does
+		// not put it in the config) cannot renew itself, and the gateway's answer
+		// is an unhelpful status 30 - say what is actually missing.
+		if c.meta.Password == "" && c.conn.cfg.Password == "" {
+			c.mu.Lock()
+			c.loggedIn = false
+			c.lastErr = "no account password stored for this login"
+			c.mu.Unlock()
+			c.login.BridgeState.Send(status.BridgeState{
+				StateEvent: status.StateBadCredentials,
+				Message: "This login has no stored account password, so Kakao cannot renew it. " +
+					"Run login again (the password can be given in chat), or set network.password.",
+			})
+			return
 		}
-		c.login.BridgeState.Send(status.BridgeState{StateEvent: ev, Message: msg})
-		return
+
+		if err := c.renewCredential(ctx); err != nil {
+			var se *kakao.StatusError
+			c.mu.Lock()
+			c.loggedIn = false
+			c.lastErr = err.Error()
+			c.mu.Unlock()
+			ev := status.StateUnknownError
+			msg := fmt.Sprintf("Kakao login failed: %s", err)
+			if ok := asStatus(err, &se); ok && se.Status == -100 {
+				// -100 for a device that was registered before means the identity is no longer usable:
+				// only a new passcode approval fixes it, so ask the user rather than retry forever.
+				ev = status.StateBadCredentials
+				msg = "Kakao no longer accepts this device (it was deregistered, or its session ended " +
+					"and it was never registered). Run login again to verify it on your phone."
+			}
+			c.login.BridgeState.Send(status.BridgeState{StateEvent: ev, Message: msg})
+			return
+		}
 	}
 
 	// Branding before the session: the icon only needs the homeserver, and bridgev2 takes it from the
@@ -162,6 +169,13 @@ func (c *Client) Connect(ctx context.Context) {
 	// with fine print.
 	chats, err := c.startSession(ctx)
 	if err != nil {
+		if c.meta.QR && c.meta.Password == "" && sessionTokenRefused(err) {
+			c.login.BridgeState.Send(status.BridgeState{
+				StateEvent: status.StateBadCredentials,
+				Message:    "This QR credential is no longer accepted. Run login qr again to authorize a fresh credential.",
+			})
+			return
+		}
 		c.mu.Lock()
 		c.loggedIn = false
 		c.lastErr = err.Error()
@@ -218,7 +232,12 @@ func asStatus(err error, target **kakao.StatusError) bool {
 // reconnect loop has to do it too. A session token that Kakao has stopped accepting is answered with
 // LOGINLIST inner status -950, and no number of retries with that same token opens a session: on a live
 // bridge that state repeated for thirteen hours because the reconnect path only ever retried.
+var errQRLoginRequired = errors.New("kknet: QR login must be authorized again")
+
 func (c *Client) renewCredential(ctx context.Context) error {
+	if c.meta.QR && c.meta.Password == "" {
+		return errQRLoginRequired
+	}
 	tok, err := c.auth.Login(ctx)
 	if err != nil {
 		return err

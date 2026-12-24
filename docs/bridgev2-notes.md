@@ -67,10 +67,12 @@ second display-and-wait step containing the four-digit passcode. Repeating that 
 another step. `CancelStep` and challenge expiry cancel the remote QR challenge as well as the local
 wait.
 
-Use `$cmdprefix relogin <login-id> qr` to rotate an existing account credential. The stored account
-and password are reused, and the normal completion path keeps the oldest matching login and its
-portal receivers. With both flows advertised, `login` and `relogin` require an explicit flow id;
-`passcode` remains available as the original alternative.
+Use `$cmdprefix relogin <login-id> qr` to rotate an existing account credential. QR login does not
+prompt for an account id or password, including on the first login; its issued pair opens LOCO
+directly. An older stored password may be reused during re-login, and the normal completion path
+keeps the oldest matching login and its portal receivers. If a later renewal is required without a
+stored password, run `login qr` again. With both flows advertised, `login` and `relogin` require an
+explicit flow id; `passcode` remains available as the original alternative.
 
 ## Room names and avatars the framework cannot infer
 

@@ -43,6 +43,7 @@ type PasscodeLogin struct {
 	auth   *kakao.DeviceAuth
 	code   string
 	window time.Duration
+	qr     bool // token pair came from qrCodeLogin/login, not login.json
 }
 
 var (
@@ -52,8 +53,7 @@ var (
 )
 
 // Start asks for the account credentials unless the bridge was configured with them, then goes to the
-// code. The passcode flow needs the account password on the device side. The QR flow shares this
-// credential step as well, because the resulting login must retain it for login.json renewal.
+// code. Only the passcode flow needs this step; QR login generates its challenge without them.
 func (p *PasscodeLogin) Start(_ context.Context) (*bridgev2.LoginStep, error) {
 	if p.conn.cfg.needsCredentialInput() {
 		return &bridgev2.LoginStep{
@@ -107,9 +107,8 @@ func (p *PasscodeLogin) SubmitUserInput(_ context.Context, input map[string]stri
 	return p.showCode()
 }
 
-// setCredentials is shared with the QR flow. QR generation itself does not
-// need the password, but retaining it here is what lets the resulting login
-// renew itself later with login.json.
+// setCredentials retains the passcode flow's account secret for login.json
+// renewal. QR login does not call this method.
 func (p *PasscodeLogin) setCredentials(input map[string]string) error {
 	acct, pass := cleanAccount(input["account"]), input["password"]
 	if pass == "" {
@@ -212,11 +211,16 @@ func (p *PasscodeLogin) completeWithToken(ctx context.Context, tok *kakao.TokenP
 	if tok == nil {
 		return nil, fmt.Errorf("kknet: Kakao returned no token pair")
 	}
+	account := p.auth.Account
+	if account == "" {
+		account = tok.AutoLoginAccountID
+	}
 	meta := &LoginMeta{
 		Agent: p.auth.Agent,
+		QR:    p.qr,
 		// Store one canonical form. The user may have typed +82 10-…, 010…, or 8210…; Config.formOf
 		// turns that into whatever the configured namespace expects on the wire.
-		Account:        internationalForm(p.auth.Account),
+		Account:        internationalForm(account),
 		Password:       p.auth.Password,
 		DeviceUUID:     p.auth.Device.UUID,
 		AccessToken:    tok.AccessToken,
@@ -224,7 +228,7 @@ func (p *PasscodeLogin) completeWithToken(ctx context.Context, tok *kakao.TokenP
 		Recipe:         tok.Recipe,
 		UserID:         tok.UserID,
 		AccountID:      tok.AccountID,
-		DisplayAccount: pick(tok.DisplayAccountID, internationalForm(p.auth.Account)),
+		DisplayAccount: pick(tok.DisplayAccountID, internationalForm(account)),
 		MCCMNC:         p.conn.cfg.MCCMNC,
 		Language:       p.auth.Lang,
 		AppVer:         p.auth.AppVer,

@@ -15,8 +15,8 @@ import (
 )
 
 // QRLogin drives the Android qrCodeLogin flow through bridgev2's native QR and
-// code display steps. The account/password step is shared with PasscodeLogin:
-// QR generation does not need it, but login.json renewal does.
+// code display steps. It needs no Kakao account id or password, including on the
+// first login: the QR response itself supplies the session credential.
 type QRLogin struct {
 	PasscodeLogin
 
@@ -44,7 +44,7 @@ var (
 )
 
 func newQRLogin(conn *Connector, user *bridgev2.User) *QRLogin {
-	return &QRLogin{PasscodeLogin: PasscodeLogin{conn: conn, user: user}}
+	return &QRLogin{PasscodeLogin: PasscodeLogin{conn: conn, user: user, qr: true}}
 }
 
 func (q *QRLogin) StartWithParams(ctx context.Context, params bridgev2.LoginStartParams) (*bridgev2.LoginStep, error) {
@@ -60,13 +60,7 @@ func (q *QRLogin) StartWithParams(ctx context.Context, params bridgev2.LoginStar
 	// credentials on a fresh login.
 	q.override = meta
 	q.account, q.password = meta.Account, meta.Password
-	if meta.Password != "" || q.conn.cfg.Password != "" {
-		return q.showQR(ctx)
-	}
-	// An imported token-only row still needs a password for a later renewal.
-	// Ask through the embedded passcode process, but retain this override so
-	// the subsequent QR generation keeps the row's own namespace and identity.
-	return q.PasscodeLogin.Start(ctx)
+	return q.showQR(ctx)
 }
 
 func (q *QRLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
@@ -76,19 +70,11 @@ func (q *QRLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
 	if finished {
 		return nil, context.Canceled
 	}
-	if q.override == nil && q.conn.cfg.needsCredentialInput() {
-		// This is only the credential step. PasscodeLogin.Start does not issue
-		// a passcode until SubmitUserInput calls showCode.
-		return q.PasscodeLogin.Start(ctx)
-	}
 	return q.showQR(ctx)
 }
 
-func (q *QRLogin) SubmitUserInput(ctx context.Context, input map[string]string) (*bridgev2.LoginStep, error) {
-	if err := q.setCredentials(input); err != nil {
-		return nil, err
-	}
-	return q.showQR(ctx)
+func (q *QRLogin) SubmitUserInput(_ context.Context, _ map[string]string) (*bridgev2.LoginStep, error) {
+	return nil, fmt.Errorf("kknet: QR login does not require an account id or password")
 }
 
 func (q *QRLogin) showQR(ctx context.Context) (*bridgev2.LoginStep, error) {
@@ -101,18 +87,20 @@ func (q *QRLogin) showQR(ctx context.Context) (*bridgev2.LoginStep, error) {
 		auth.Device.UUID = newDeviceUUID(auth.Agent)
 		if q.account != "" {
 			auth.Account = q.conn.cfg.formOfAgent(auth.Agent, q.account)
+		} else {
+			auth.Account = ""
 		}
-		if q.password != "" {
-			auth.Password = q.password
-		}
+		// Do not inherit the operator's placeholder password. A QR-created
+		// login starts without one; an older stored password is retained only
+		// when this was explicitly a re-login of that credential.
+		auth.Password = q.password
 	} else {
 		auth = q.conn.newDeviceAuth()
-		if q.account != "" {
-			auth.Account = q.conn.cfg.formOf(q.account)
-		}
-		if q.password != "" {
-			auth.Password = q.password
-		}
+		// QR generation and the QR-issued token pair need neither value. In
+		// particular, do not turn network.password's example value into a
+		// bogus renewal credential after the first successful QR login.
+		auth.Account = ""
+		auth.Password = ""
 	}
 	auth.BaseURL = q.conn.authBaseURL
 	q.mu.Lock()

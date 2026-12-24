@@ -2,7 +2,10 @@
 
 package kknet
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // Where the credentials come from is a real choice with consequences: the chat path is the only one
 // that works for a second Matrix user, the config path is what lets an imported token file renew.
@@ -84,6 +87,21 @@ func TestLoginMetaPasswordWins(t *testing.T) {
 // A credential in the database is not a LOCO handshake: the client-side defaults (packed feature
 // flags, radio code) are part of what the server accepts. This is the regression the deployed bridge
 // hit - CHECKIN was fine, LOGINLIST answered -300 - so it is tested directly.
+func TestQRLoginMetaSurvivesDatabaseRoundTrip(t *testing.T) {
+	meta := &LoginMeta{QR: true, UserID: 123456, AccountID: 654321, DeviceUUID: "qr-device"}
+	buf, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded LoginMeta
+	if err := json.Unmarshal(buf, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.QR || decoded.UserID != meta.UserID || decoded.AccountID != meta.AccountID || decoded.DeviceUUID != meta.DeviceUUID {
+		t.Fatalf("QR metadata round trip = %+v", decoded)
+	}
+}
+
 func TestLocoAuthIsACompleteHandshake(t *testing.T) {
 	cfg := Config{Agent: "android", AppVer: "26.9.1", Language: "ko"}
 	meta := &LoginMeta{UserID: 447137810, AccessToken: "tok", DeviceUUID: "dev", Agent: "android"}
