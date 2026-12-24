@@ -597,6 +597,20 @@ func (c *Client) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMe
 	if err != nil {
 		return nil, err
 	}
+	// mautrix's RelatesTo parser reads the nested m.in_reply_to object. Some Matrix clients send
+	// the standard rel_type/event_id form instead, so resolve that form from the raw content here.
+	if msg.ReplyTo == nil && msg.Event != nil {
+		if replyID := standardReplyEventID(msg.Event.Content.Raw); replyID != "" {
+			target, dbErr := msg.Portal.Bridge.DB.Message.GetPartByMXID(ctx, replyID)
+			if dbErr != nil {
+				return nil, fmt.Errorf("kknet: cannot resolve reply target %q: %w", replyID, dbErr)
+			}
+			if target == nil {
+				return nil, fmt.Errorf("kknet: reply target %q was not found", replyID)
+			}
+			msg.ReplyTo = target
+		}
+	}
 	hasReply := msg.ReplyTo != nil && msg.ReplyTo.ID != ""
 	if hasReply && msg.Content.MsgType != event.MsgText && msg.Content.MsgType != event.MsgNotice {
 		return nil, fmt.Errorf("kknet: only text replies are measured; this is %s", msg.Content.MsgType)

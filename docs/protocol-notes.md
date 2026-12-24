@@ -426,7 +426,9 @@ The outbound Android composer was measured separately. It sends one `WRITE` with
 `noSeen: false`, `scope: 1`, and `silence: false`; its `extra` is the source object above, with
 `src_logId`, `src_userId`, `src_message`, `src_type`, and an empty `src_spoilers` array. The bridge
 reads the target through `chatLogByID` and calls `loco.WriteReply` once (`loco/reply.go`,
-`kknet/client.go`). The 100-UTF-16-unit source-preview limit is ported from mooo's MIT-licensed
+`kknet/client.go`). Both the nested `m.in_reply_to` relation and the standard `rel_type`/`event_id`
+relation are accepted; the latter is resolved from the raw Matrix content because the mautrix parser
+only exposes the nested form. The 100-UTF-16-unit source-preview limit is ported from mooo's MIT-licensed
 protocol code (`https://github.com/frrad/mooo`, `internal/protocol/chat/reply.go`); the basic Android
 request is measured, while a long Android preview remains a follow-up measurement. Media replies and
 formatted replies are refused until their combined attachment shapes are measured.
