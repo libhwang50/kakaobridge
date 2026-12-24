@@ -76,7 +76,7 @@ type CardItem struct {
 // purpose: `A` (a template handle), `VA`/`VI`/`VM`/`VW` (the minimum client version per platform), and
 // `FW`/`BT`/`PC` (flags whose purpose was never established).
 type Card struct {
-	Kind    string // `P.TP`: "basic", "feed" and "Feed" measured
+	Kind    string // `P.TP`: "basic", "feed", "Feed" and "Carousel" measured
 	Source  string // `P.SID`: who produced it
 	Feature string // `P.RF`: which feature produced it ("sharp_search" measured)
 	Target  string // `P.DID`: where the card itself goes — a web URL or an app scheme like http://bizmessage/
@@ -98,6 +98,9 @@ type Card struct {
 
 	Images  []CardImage
 	Buttons []CardButton
+	// Items are the C.CIL entries of a carousel. Each entry uses the same
+	// header, title, image and button fields as the surrounding card.
+	Items []Card
 }
 
 // CardOf decodes a chat log's attachment as a card. It returns (nil, false) when there is no card there,
@@ -118,7 +121,9 @@ func CardOf(cl ChatLog) (*Card, bool) {
 			L   map[string]any `json:"L"`
 		} `json:"P"`
 		C *struct {
-			HD *struct {
+			CTP string            `json:"CTP"`
+			CIL []json.RawMessage `json:"CIL"`
+			HD  *struct {
 				TD struct {
 					T string `json:"T"`
 					D string `json:"D"`
@@ -204,6 +209,11 @@ func CardOf(cl ChatLog) (*Card, bool) {
 			})
 		}
 	}
+	if doc.C != nil && strings.EqualFold(card.Kind, "carousel") && strings.EqualFold(doc.C.CTP, "Feed") {
+		if items, ok := carouselItemsOf(doc.C.CIL); ok {
+			card.Items = items
+		}
+	}
 	if card.Text == "" && card.Title == "" && card.Header.Text == "" && len(card.Buttons) == 0 &&
 		len(card.Images) == 0 && card.Kind == "" && card.Source == "" && card.Target == "" {
 		return nil, false
@@ -257,6 +267,26 @@ func truthy(raw json.RawMessage) bool {
 // or a target that is not a web address. That is what decides whether the message has to say something was
 // left out.
 func CardHasUnbridged(card *Card) bool {
+	if strings.EqualFold(card.Kind, "carousel") {
+		if len(card.Items) == 0 {
+			return true
+		}
+		for _, item := range card.Items {
+			if len(item.Images) > 0 {
+				return true
+			}
+			for _, l := range []CardLink{item.Header.Link, item.Item.Link} {
+				if !l.Empty() && l.WebURL == "" {
+					return true
+				}
+			}
+			for _, b := range item.Buttons {
+				if b.Link.Empty() || b.Link.WebURL == "" {
+					return true
+				}
+			}
+		}
+	}
 	if len(card.Images) > 0 || isAppScheme(card.Target) {
 		return true
 	}

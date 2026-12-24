@@ -31,6 +31,9 @@ func channelContentOf(cl loco.ChatLog) (*event.MessageEventContent, map[string]a
 	if !ok {
 		return plainCardFallback(cl), nil
 	}
+	if strings.EqualFold(card.Kind, "carousel") && len(card.Items) > 0 {
+		return carouselContentOf(cl, card)
+	}
 
 	type linkLine struct{ label, url string }
 	var lines []linkLine
@@ -169,43 +172,75 @@ func cardExtra(card *loco.Card) map[string]any {
 	if card.Target != "" {
 		out["target"] = card.Target
 	}
-	link := func(l loco.CardLink) map[string]any {
-		m := map[string]any{}
-		if l.WebURL != "" {
-			m["url"] = l.WebURL
-		}
-		if len(l.AppTargets) > 0 {
-			m["app"] = l.AppTargets
-		}
-		if l.ActionKind != "" {
-			m["action_kind"] = l.ActionKind
-		}
-		return m
-	}
 	if !card.Link.Empty() {
-		out["link"] = link(card.Link)
+		out["link"] = cardLinkExtra(card.Link)
 	}
-	item := func(i loco.CardItem) map[string]any {
-		m := map[string]any{}
-		if i.Text != "" {
-			m["text"] = i.Text
-		}
-		if i.Note != "" {
-			m["note"] = i.Note // `TD.D`: a label ("웹문서"), an action's prompt, or a body - kept as it came
-		}
-		if l := link(i.Link); len(l) > 0 {
-			m["link"] = l
-		}
-		return m
+	for key, value := range cardDetailsExtra(card) {
+		out[key] = value
 	}
-	if m := item(card.Item); len(m) > 0 {
+	if len(card.Items) > 0 {
+		items := make([]any, 0, len(card.Items))
+		for i := range card.Items {
+			items = append(items, cardDetailsExtra(&card.Items[i]))
+		}
+		out["items"] = items
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return map[string]any{"xyz.kakao.card": out}
+}
+
+// cardDetailsExtra describes the pressable and textual parts of one card or
+// carousel item without inventing an action for an app-only target.
+func cardDetailsExtra(card *loco.Card) map[string]any {
+	out := map[string]any{}
+	if m := cardItemExtra(card.Item); len(m) > 0 {
 		out["item"] = m
 	}
-	if m := item(card.Header); len(m) > 0 {
+	if m := cardItemExtra(card.Header); len(m) > 0 {
 		out["header"] = m
 	}
-	var btns []any
-	for _, b := range card.Buttons {
+	if buttons := cardButtonsExtra(card.Buttons); len(buttons) > 0 {
+		out["buttons"] = buttons
+	}
+	if images := cardImagesExtra(card.Images); len(images) > 0 {
+		out["images"] = images
+	}
+	return out
+}
+
+func cardLinkExtra(l loco.CardLink) map[string]any {
+	m := map[string]any{}
+	if l.WebURL != "" {
+		m["url"] = l.WebURL
+	}
+	if len(l.AppTargets) > 0 {
+		m["app"] = l.AppTargets
+	}
+	if l.ActionKind != "" {
+		m["action_kind"] = l.ActionKind
+	}
+	return m
+}
+
+func cardItemExtra(i loco.CardItem) map[string]any {
+	m := map[string]any{}
+	if i.Text != "" {
+		m["text"] = i.Text
+	}
+	if i.Note != "" {
+		m["note"] = i.Note // `TD.D`: a label, action prompt, or body - kept as it came
+	}
+	if l := cardLinkExtra(i.Link); len(l) > 0 {
+		m["link"] = l
+	}
+	return m
+}
+
+func cardButtonsExtra(buttons []loco.CardButton) []any {
+	var out []any
+	for _, b := range buttons {
 		m := map[string]any{"label": b.Label}
 		if b.Action != "" {
 			m["action"] = b.Action
@@ -216,27 +251,22 @@ func cardExtra(card *loco.Card) map[string]any {
 		if b.Primary {
 			m["primary"] = true
 		}
-		if l := link(b.Link); len(l) > 0 {
+		if l := cardLinkExtra(b.Link); len(l) > 0 {
 			m["link"] = l
 		}
-		btns = append(btns, m)
+		out = append(out, m)
 	}
-	if len(btns) > 0 {
-		out["buttons"] = btns
-	}
-	var imgs []any
-	for _, i := range card.Images {
+	return out
+}
+
+func cardImagesExtra(images []loco.CardImage) []any {
+	var out []any
+	for _, i := range images {
 		m := map[string]any{"url": i.URL}
 		if i.Width > 0 && i.Height > 0 {
 			m["size"] = []int{i.Width, i.Height}
 		}
-		imgs = append(imgs, m)
+		out = append(out, m)
 	}
-	if len(imgs) > 0 {
-		out["images"] = imgs
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return map[string]any{"xyz.kakao.card": out}
+	return out
 }

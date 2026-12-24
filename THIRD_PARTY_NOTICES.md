@@ -3,7 +3,8 @@
 ## mooo
 
 The inbound rich-card protocol decoders and Matrix converters in `loco/rich.go`,
-`loco/post.go`, `kknet/rich.go`, and `kknet/contact.go` are ported from
+`loco/post.go`, `loco/carousel.go`, `kknet/rich.go`, `kknet/contact.go`, and
+`kknet/carousel.go` are ported from
 [frrad/mooo](https://github.com/frrad/mooo), including its owned Android
 26.8.2 payload observations. The source is used under the MIT License.
 

@@ -641,6 +641,15 @@ over `ct`, and malformed structured content is not hidden by that fallback. Dupl
 missing required fields, and unverified lifecycle or object forms retain the ordinary notice fallback.
 No profile permit, board URL, thumbnail, or navigation button is turned into a Matrix action.
 
+### 8e. Carousel cards
+
+`loco/carousel.go`, `kknet/carousel.go` read the Android carousel shape observed by mooo: `P.TP` is
+`Carousel`, `C.CTP` is `Feed`, and `C.CIL` contains at most ten entries. Each entry has the same
+`HD`/`TI` text blocks, `THL` artwork and `BUL` buttons as the ordinary card envelope. The renderer
+keeps the summary, numbers the entries, and shows their headings, descriptions and web links in order.
+Artwork and app-only actions remain in `xyz.kakao.card.items`; the mobile footer is emitted only when
+something actually could not cross. No carousel image is fetched and no app action is invented.
+
 ## 12. Reactions
 
 `kakao/reactions.go`, `kknet/reactions.go`.
