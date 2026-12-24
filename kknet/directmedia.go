@@ -80,6 +80,9 @@ func (c *Connector) useDirectMedia() bool { return c.directMedia }
 // the media proxy turns it into a redirect with a cache lifetime that ends shortly before Kakao's own
 // signature does, so a client that fetches twice in a day hits Kakao once.
 func (c *Connector) Download(ctx context.Context, mediaID networkid.MediaID, params map[string]string) (mediaproxy.GetMediaResponse, error) {
+	if strings.HasPrefix(string(mediaID), "u") || strings.HasPrefix(string(mediaID), "r") {
+		return c.downloadAvatar(ctx, mediaID)
+	}
 	chatID, logID, err := parseMessageMediaID(string(mediaID))
 	if err != nil {
 		return nil, err

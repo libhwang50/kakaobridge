@@ -421,24 +421,24 @@ func (c *Client) GetUserInfo(ctx context.Context, ghost *bridgev2.Ghost) (*bridg
 	m, ok := c.users[uid]
 	c.mu.Unlock()
 	if ok {
-		return userInfoOf(m), nil
+		return c.userInfoOf(ctx, m), nil
 	}
 	if uid == c.meta.UserID {
 		prof, err := c.rest().SelfProfile()
 		if err != nil {
 			return nil, err
 		}
-		return userInfoOf(loco.Member{UserID: uid, Nickname: prof.Nickname,
+		return c.userInfoOf(ctx, loco.Member{UserID: uid, Nickname: prof.Nickname,
 			ProfileImageURL: prof.Avatar, StatusMessage: prof.StatusMessage}), nil
 	}
 	if mm, ok := c.friendOf(uid); ok {
 		c.mu.Lock()
 		c.users[uid] = mm
 		c.mu.Unlock()
-		return userInfoOf(mm), nil
+		return c.userInfoOf(ctx, mm), nil
 	}
 	if m := c.lookupStranger(ctx, uid); m != nil {
-		return userInfoOf(*m), nil
+		return c.userInfoOf(ctx, *m), nil
 	}
 	c.login.Log.Debug().Int64("user_id", uid).
 		Msg("No room member list, no friend list and no member lookup named this person")

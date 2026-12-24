@@ -390,13 +390,7 @@ func (c *Client) chatInfoFor(ctx context.Context, chatID int64) (*bridgev2.ChatI
 			info.Name = &name
 		}
 		if avatarURL != "" {
-			url := avatarURL
-			info.Avatar = &bridgev2.Avatar{
-				ID: networkid.AvatarID(url),
-				Get: func(ctx context.Context) ([]byte, error) {
-					return fetchURL(ctx, url)
-				},
-			}
+			info.Avatar = c.avatarForURL(ctx, avatarRoom, chatID, avatarURL)
 		}
 		// A Team Chat's intro is not on the LOCO socket at all, so a room that says it has a host is
 		// asked about separately (see kakao.TeamChat).
@@ -420,6 +414,9 @@ func (c *Client) chatInfoFor(ctx context.Context, chatID int64) (*bridgev2.ChatI
 				Msg("Kakao did not describe this open chat room")
 		} else {
 			applyOpenLink(info, link)
+			if info.Avatar != nil {
+				info.Avatar = c.avatarForURL(ctx, avatarRoom, chatID, link.ImageURL)
+			}
 		}
 	}
 	if chatType == "OM" {
@@ -440,7 +437,7 @@ func (c *Client) chatInfoFor(ctx context.Context, chatID int64) (*bridgev2.ChatI
 		members.Set(bridgev2.ChatMember{
 			EventSender: c.senderOf(m.UserID),
 			Membership:  event.MembershipJoin,
-			UserInfo:    userInfoOf(m),
+			UserInfo:    c.userInfoOf(ctx, m),
 		})
 	}
 	if len(members) > 0 {
@@ -457,13 +454,7 @@ func (c *Client) chatInfoFor(ctx context.Context, chatID int64) (*bridgev2.ChatI
 			info.Name = &name
 		}
 		if avatarURL != "" {
-			url := avatarURL
-			info.Avatar = &bridgev2.Avatar{
-				ID: networkid.AvatarID(url),
-				Get: func(ctx context.Context) ([]byte, error) {
-					return fetchURL(ctx, url)
-				},
-			}
+			info.Avatar = c.avatarForURL(ctx, avatarRoom, chatID, avatarURL)
 		}
 	}
 	return info, nil

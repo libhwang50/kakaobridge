@@ -373,8 +373,11 @@ later has to name the chat and the log id and ask again, which is what direct me
 the message and redirecting to the address Kakao just gave it, with a cache lifetime that ends before the
 shorter of the two windows above does. Verified live: the redirect for a bridged photo came back as
 `307` with a fresh `talk.kakaocdn.net` signature and a `max-age` a few minutes short of that signature's
-own expiry. Item assets are the exception and stay copied: their address does not expire
-(§11) but their bytes are not directly viewable.
+own expiry. User and room avatars use the same proxy with bridge-owned `u<userId>.<revision>` and
+`r<chatId>.<revision>` ids; the revision is the SHA-256 of the profile URL. The ghost or portal row
+keeps that URL (prefixed with `direct:` for new rows), so a request can resolve it after a restart and
+an old homeserver avatar is migrated on the next profile refresh. Item assets are the exception and
+stay copied: their address does not expire (§11) but their bytes are not directly viewable.
 
 ### 8a. Editing, deleting, quoting and styling a message
 

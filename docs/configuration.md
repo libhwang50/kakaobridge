@@ -86,9 +86,10 @@ From the generated example config, the defaults that matter for this bridge:
 
 ## `direct_media:` — media that stays at Kakao
 
-Off by default, which means the bridge copies every photo, video, voice note and file into the
-homeserver's media store. With it on, those messages instead carry an `mxc://` URI **the bridge serves
-itself**, and the bytes are fetched from Kakao when a client asks for them:
+Off by default, which means the bridge copies every photo, video, voice note, file and profile avatar
+into the homeserver's media store. With it on, those messages and user/room avatars instead carry an
+`mxc://` URI **the bridge serves itself**, and the bytes are fetched from Kakao when a client asks for
+them:
 
 ```yaml
 direct_media:
@@ -115,6 +116,10 @@ the id and what it does when one is fetched (`kknet/directmedia.go`):
   network to Kakao once, and the homeserver stores no media bytes for these messages. Measured on this
   deployment: `307` + `location: https://talk.kakaocdn.net/dna/…?signature=…`, with `max-age` five minutes
   short of the signature's own end.
+* User and room avatar ids name the profile and a SHA-256 revision of its Kakao URL. The resolver reads
+  the URL from the ghost or portal row, so avatar requests survive restarts and avatar changes produce
+  a new Matrix URI. The `direct:` prefix on the stored avatar id also upgrades avatars uploaded before
+  direct media was enabled.
 * **What stays copied**: stickers, emotes and mini emoticons. Their bytes have an encrypted header that
   has to be decrypted, and some of them are not a format a client can open, so the bridge must hold them
   to decide what to send (§11). A message that has no media left to address stays a text placeholder as

@@ -24,7 +24,7 @@ mobile sub-device per account**, so one Kakao account can be bridged by one brid
 | photos, stickers | ✅ (animated stickers stay animated) | ✅ JPEG/PNG/GIF/WebP |
 | video, files | ✅ | ✅ mp4 fully; webm/mkv/mov are re-encoded by Kakao; files depend on Kakao's own extension list |
 | voice notes | ✅ | ❌ not implemented |
-| where the media bytes live | ✅ copied into your homeserver by default; with `direct_media` enabled a photo, video, voice note or file instead keeps an address at Kakao and is fetched from there when someone views it, so nothing is stored twice and a signed URL expiring stops mattering (stickers stay copied: their bytes have to be decrypted before a client can see them) | — |
+| where the media bytes live | ✅ copied into your homeserver by default; with `direct_media` enabled a photo, video, voice note, file or profile avatar instead keeps an address at Kakao and is fetched from there when someone views it, so nothing is stored twice and a signed URL expiring stops mattering (stickers stay copied: their bytes have to be decrypted before a client can see them) | — |
 | captions | — | ⚠️ Kakao has no caption on a photo, so a Matrix caption arrives as its own message |
 | read receipts | ✅ (`m.read`) | ❌ not implemented |
 | replies | ✅ (`m.in_reply_to` — Kakao keeps the quote out of the text and points at the message it quotes) | ❌ not implemented |
