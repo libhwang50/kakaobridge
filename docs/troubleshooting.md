@@ -22,9 +22,12 @@ ones in `docs/bridgev2-notes.md`.
   (`docs/protocol-notes.md` §3).
 * **The code is shown and typing it does nothing** — it must be typed into KakaoTalk on a device that is
   *already signed in* to that account, before it expires; the bridge polls and reports the outcome.
-* **`-100`, now or after a while** — this device is no longer usable: the account approved a different
-  mobile device, or the device was deregistered. Run `login` again; if the mobile-device slot is held by
-  the old identity, deal with that first (`docs/protocol-notes.md` §4).
+* **The QR expired or was rejected** — run `login qr` again for a fresh challenge and scan it with
+  KakaoTalk's own scanner on the main phone. After scanning, enter the passcode shown in the management
+  room if the phone asks for it. A QR `-100` poll is that passcode stage, not a refused stored login.
+* **`-100`, now or after a while** — outside the QR passcode stage, this device is no longer usable: the
+  account approved a different mobile device, or the device was deregistered. Run `login` again; if the
+  mobile-device slot is held by the old identity, deal with that first (`docs/protocol-notes.md` §4).
 * **Login succeeds but no rooms appear** — the login row exists but its session was never started. Check
   the management room state: it should move to `CONNECTED` without a restart. If it doesn't, that build
   predates the fix described in `docs/bridgev2-notes.md`.

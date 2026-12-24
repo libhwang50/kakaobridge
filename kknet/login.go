@@ -52,8 +52,8 @@ var (
 )
 
 // Start asks for the account credentials unless the bridge was configured with them, then goes to the
-// code. Kakao's flow needs the account password on the *device* side, so unlike an OAuth bridge there
-// is no "just approve it on your phone" variant.
+// code. The passcode flow needs the account password on the device side. The QR flow shares this
+// credential step as well, because the resulting login must retain it for login.json renewal.
 func (p *PasscodeLogin) Start(_ context.Context) (*bridgev2.LoginStep, error) {
 	if p.conn.cfg.needsCredentialInput() {
 		return &bridgev2.LoginStep{
@@ -77,7 +77,7 @@ func (p *PasscodeLogin) Start(_ context.Context) (*bridgev2.LoginStep, error) {
 						Type:        bridgev2.LoginInputFieldTypePassword,
 						ID:          "password",
 						Name:        "Password",
-						Description: "Kakao needs it to start the device verification, and to renew afterwards",
+						Description: "Kakao needs it to register the device and to renew the credential afterwards",
 						// Optional only when the config already has one.
 						Optional: p.conn.cfg.Password != "",
 					},
@@ -101,15 +101,25 @@ func validateAccountID(v string) (string, error) {
 
 // SubmitUserInput takes the account+password the user supplied and continues with the code step.
 func (p *PasscodeLogin) SubmitUserInput(_ context.Context, input map[string]string) (*bridgev2.LoginStep, error) {
+	if err := p.setCredentials(input); err != nil {
+		return nil, err
+	}
+	return p.showCode()
+}
+
+// setCredentials is shared with the QR flow. QR generation itself does not
+// need the password, but retaining it here is what lets the resulting login
+// renew itself later with login.json.
+func (p *PasscodeLogin) setCredentials(input map[string]string) error {
 	acct, pass := cleanAccount(input["account"]), input["password"]
 	if pass == "" {
 		pass = p.conn.cfg.Password // the field is optional only when the config has one
 	}
 	if acct == "" || pass == "" {
-		return nil, fmt.Errorf("kknet: a Kakao account id and password are required")
+		return fmt.Errorf("kknet: a Kakao account id and password are required")
 	}
 	p.account, p.password = acct, pass
-	return p.showCode()
+	return nil
 }
 
 // showCode asks the gateway for the verification code and hands it to the client to display.
@@ -177,18 +187,30 @@ func (p *PasscodeLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
 
 func (p *PasscodeLogin) Cancel() {}
 
-// complete mints the token pair and stores it as this user's login. NewLogin is the framework's own
-// path: it sets the bridge id, calls our LoadUserLogin (which fills Client), and inserts the row.
-//
-// Starting the session is on us. bridgev2 calls NetworkAPI.Connect for logins it loads at start-up
-// (Bridge.StartLoginsForUsers) and after a bridge-state-triggered reconnect, but not for one a login
-// flow has just created - NewLogin fills Client and stops. Without the Connect below, a successful
-// login leaves the account signed in with no LOCO session, so no chat list, no space and no portals
-// appear until the bridge is restarted.
+// complete mints the token pair with login.json and stores it as this user's
+// login. QR login already has a pair from qrCodeLogin/login and calls
+// completeWithToken directly instead.
 func (p *PasscodeLogin) complete(ctx context.Context) (*bridgev2.LoginStep, error) {
 	tok, err := p.auth.Login(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("kknet: Kakao accepted the code but login failed: %w", err)
+	}
+	return p.completeWithToken(ctx, tok)
+}
+
+// completeWithToken stores either token-minting path in bridgev2. NewLogin is
+// the framework's own path: it sets the bridge id, calls our LoadUserLogin
+// (which fills Client), and inserts the row.
+//
+// Starting the session is on us. bridgev2 calls NetworkAPI.Connect for logins
+// it loads at start-up (Bridge.StartLoginsForUsers) and after a bridge-state-
+// triggered reconnect, but not for one a login flow has just created - NewLogin
+// fills Client and stops. Without the Connect below, a successful login leaves
+// the account signed in with no LOCO session, so no chat list, no space and no
+// portals appear until the bridge is restarted.
+func (p *PasscodeLogin) completeWithToken(ctx context.Context, tok *kakao.TokenPair) (*bridgev2.LoginStep, error) {
+	if tok == nil {
+		return nil, fmt.Errorf("kknet: Kakao returned no token pair")
 	}
 	meta := &LoginMeta{
 		Agent: p.auth.Agent,
@@ -202,7 +224,7 @@ func (p *PasscodeLogin) complete(ctx context.Context) (*bridgev2.LoginStep, erro
 		Recipe:         tok.Recipe,
 		UserID:         tok.UserID,
 		AccountID:      tok.AccountID,
-		DisplayAccount: tok.DisplayAccountID,
+		DisplayAccount: pick(tok.DisplayAccountID, internationalForm(p.auth.Account)),
 		MCCMNC:         p.conn.cfg.MCCMNC,
 		Language:       p.auth.Lang,
 		AppVer:         p.auth.AppVer,

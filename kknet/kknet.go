@@ -36,20 +36,26 @@ import (
 const BridgeID = "kakaotalk"
 
 const (
-	// FlowPasscode is the only flow Kakao needs for a chat-driven login: the new device shows a
-	// code, the user types it on the account's main device, we poll until it is approved.
-	// bridgev2's display_and_wait step type is exactly this shape (see docs/bridgev2-notes.md).
+	// FlowPasscode asks the gateway for a four-digit code. The new device shows
+	// it, the user types it on the account's main device, and we poll until it is
+	// approved. bridgev2's display_and_wait step type models this shape.
 	FlowPasscode = "passcode"
+	// FlowQR asks for the Android qrCodeLogin challenge instead. bridgev2 renders
+	// the server-provided relative URL as a QR image and then drives the same
+	// passcode stage through a second display step.
+	FlowQR = "qr"
 	// StepIDs must be stable across logins of the same flow and unique per bridge (bridgev2.LoginStep docs).
 	StepIDPasscode    = "cc.libhwang.kakaobridge.passcode"
+	StepIDQR          = "cc.libhwang.kakaobridge.qr"
+	StepIDQRPasscode  = "cc.libhwang.kakaobridge.qr-passcode"
 	StepIDCredentials = "cc.libhwang.kakaobridge.credentials"
 )
 
 // Config is the network section of the bridge config file.
 type Config struct {
 	// Account and Password are used when the bridge logs an account in without asking for them in
-	// chat (Kakao's passcode flow needs the account password, unlike e.g. an OAuth bridge). This is
-	// the same credential a Kakao client sends; docs/protocol-notes.md §2.
+	// chat. Kakao's registration and renewal flows need the account password; this is the same
+	// credential a Kakao client sends (docs/protocol-notes.md §2).
 	Account  string `yaml:"account"`
 	Password string `yaml:"password"`
 
@@ -70,16 +76,16 @@ type Config struct {
 	AccountForm string       `yaml:"account_form"`
 	Device      DeviceConfig `yaml:"device"`
 
-	// AskForCredentials makes the login flow ask for the account id and password in the management
-	// room instead of taking them from this file. Either way the password is kept afterwards (in
-	// LoginMeta): Kakao's self-renewal is a login.json call with the account *password*, so a login
+	// AskForCredentials makes either registration flow ask for the account id and password in the
+	// management room instead of taking them from this file. Either way the password is kept
+	// afterwards (in LoginMeta): Kakao's self-renewal is a login.json call with the account *password*, so a login
 	// that lost it cannot renew itself. In chat the password is also plainly visible in the room -
 	// the framework does not redact user_input answers - so this is a trade, not a win.
 	AskForCredentials bool `yaml:"ask_for_credentials"`
 
 	// TokensFile + TokensMXID carry an already-registered Kakao device into a fresh bridge database.
-	// This is not a convenience: Kakao allows one mobile sub-device per account, so re-running the
-	// passcode flow after a reinstall would fail unless the old device were deregistered first.
+	// This is not a convenience: Kakao allows one mobile sub-device per account, so re-running either
+	// registration flow after a reinstall would fail unless the old device were deregistered first.
 	// The file is the JSON our own tools write (see docs/protocol-notes.md §4).
 	TokensFile string    `yaml:"tokens_file"`
 	TokensMXID id.UserID `yaml:"tokens_mxid"`
@@ -282,6 +288,10 @@ type Connector struct {
 	cfg    Config
 	bridge *bridgev2.Bridge
 
+	// authBaseURL is empty in production and lets login-flow tests use a local
+	// gateway, just as DeviceAuth.BaseURL does for protocol tests.
+	authBaseURL string
+
 	// mu guards the connection-wide state below, in particular the mxc URI of the KakaoTalk logo: one
 	// session uploads it, and the network descriptor is read from wherever bridgev2 builds a space.
 	mu   sync.Mutex
@@ -342,14 +352,14 @@ func (c *Connector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
 func (c *Connector) GetConfig() (string, any, configupgrade.Upgrader) {
 	example := fmt.Sprintf(`# KakaoTalk network config.
 account: "821012345674"   # Kakao account id, international form; needed when a user logs in without typing it in chat
-password: "hunter2"       # the account password; Kakao's passcode flow needs it from the bridge
-ask_for_credentials: false # true = the login flow asks for account+password in the management room instead
+password: "hunter2"       # the account password; registration and login.json renewal need it
+ask_for_credentials: false # true = either login flow asks for account+password in the management room
 agent: android            # android = registered mobile sub-device (durable); win32 = PC client (session-only)
 app_version: 26.9.1       # must match the client build that minted the tokens
 language: ko
 mccmnc: "45006"            # a radio code; required for an os=android LOCO session
 account_form: ""           # "" = follow the namespace (android sends 010…, win32 sends 8210…)
-# Import a device that is already registered instead of running the passcode flow again: Kakao
+# Import a device that is already registered instead of running a registration flow again: Kakao
 # allows a single mobile sub-device per account, so a fresh database must carry the old identity.
 # tokens_file is the token JSON our tools write; tokens_mxid is the Matrix user that owns it.
 # Both must be set to import anything; empty means "no import".
@@ -412,15 +422,23 @@ func (c *Connector) GetLoginFlows() []bridgev2.LoginFlow {
 		ID:          FlowPasscode,
 		Name:        "Verification code",
 		Description: "Show a 4-digit code to type in the KakaoTalk app on the account's main device",
+	}, {
+		ID:          FlowQR,
+		Name:        "QR code",
+		Description: "Scan KakaoTalk's QR challenge on the account's main device, then confirm its code",
 	}}
 }
 
 // CreateLogin returns the login process, which does its work only once bridgev2 calls Start.
 func (c *Connector) CreateLogin(_ context.Context, user *bridgev2.User, flowID string) (bridgev2.LoginProcess, error) {
-	if flowID != FlowPasscode {
+	switch flowID {
+	case FlowPasscode:
+		return &PasscodeLogin{conn: c, user: user}, nil
+	case FlowQR:
+		return newQRLogin(c, user), nil
+	default:
 		return nil, fmt.Errorf("kknet: unknown login flow %q", flowID)
 	}
-	return &PasscodeLogin{conn: c, user: user}, nil
 }
 
 // GetBridgeInfoVersion: bump when the room capabilities we advertise change, so rooms are updated.
@@ -432,6 +450,7 @@ func (c *Connector) GetBridgeInfoVersion() (info, capabilities int) { return 1, 
 // device uuid is generated here and is the login's permanent id (see login.go's comment on why).
 func (c *Connector) newDeviceAuth() *kakao.DeviceAuth {
 	return &kakao.DeviceAuth{
+		BaseURL:   c.authBaseURL,
 		Agent:     c.cfg.Agent,
 		Account:   c.cfg.accountID(),
 		Password:  c.cfg.Password,

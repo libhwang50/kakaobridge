@@ -58,6 +58,20 @@ Because one Kakao device credential carries exactly one LOCO session, `Client.Co
 `Connect` must also not return an error for ordinary connection trouble — report it as bridge state
 (`TRANSIENT_DISCONNECT`, …) and retry, or the login gets torn down for a network blip.
 
+## QR login uses the framework's display-and-wait steps
+
+`$cmdprefix login qr` starts the Android `qrCodeLogin` flow. The connector returns a QR display step
+whose data is the server's relative `/talk/account/qrCodeLogin/info.json?id=…` payload verbatim;
+bridgev2 owns PNG rendering and redaction. When the poll reaches `-100`, the connector returns a
+second display-and-wait step containing the four-digit passcode. Repeating that code does not emit
+another step. `CancelStep` and challenge expiry cancel the remote QR challenge as well as the local
+wait.
+
+Use `$cmdprefix relogin <login-id> qr` to rotate an existing account credential. The stored account
+and password are reused, and the normal completion path keeps the oldest matching login and its
+portal receivers. With both flows advertised, `login` and `relogin` require an explicit flow id;
+`passcode` remains available as the original alternative.
+
 ## Room names and avatars the framework cannot infer
 
 * A DM is normally named from the *other* member's ghost. A Kakao MemoChat (the self-memo chat) has no

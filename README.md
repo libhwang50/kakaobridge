@@ -107,7 +107,23 @@ writes the example config to disk with `--generate-example-config`.
 | `app_version` | `26.9.1` | the client build to announce. It must match the build the device was registered with; Kakao rejects a mismatch. This is also the build the protocol was measured against — if Kakao changes something, this is the first thing to check. |
 | `device.name` | `kakaobridge` | what your account's device list shows on the phone. |
 | `device.model`, `device.os_version`, `x_vc`, `language`, `mccmnc` | sensible defaults | the fields the shipped clients send. `mccmnc` defaults to a Korean carrier code; set it if you are not in Korea. |
-| `tokens_file`, `tokens_mxid` | empty | import an already-registered device instead of running the passcode flow again — the JSON written by `cmd/locoauth`. Kakao allows one mobile sub-device per account, so after wiping the database you either import the old identity or re-register. |
+| `tokens_file`, `tokens_mxid` | empty | import an already-registered device instead of running either registration flow again — the JSON written by `cmd/locoauth`. Kakao allows one mobile sub-device per account, so after wiping the database you either import the old identity or re-register. |
+
+## Logging in
+
+Choose the registration flow explicitly now that both are available:
+
+```text
+!kakaotalk login passcode
+!kakaotalk login qr
+!kakaotalk relogin <login-id> qr
+```
+
+`passcode` shows a four-digit code to type on the main phone. `qr` shows Kakao's QR challenge and
+then shows the phone's passcode when it asks for one. If credentials are not already available, the
+management room asks for the account and password as well; the password is retained for Android's
+`login.json` renewal. Re-login reuses the stored credential and the existing account/portal login
+row.
 
 The bot's Matrix display name and avatar are mautrix's `appservice.bot.displayname` /
 `appservice.bot.avatar` (an `mxc://` URI; `remove` clears it). A default avatar ships with the bridge;

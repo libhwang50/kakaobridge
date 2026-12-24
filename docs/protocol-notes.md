@@ -29,20 +29,37 @@ The API hosts are not one host: the media gateway answers under
 `https://talk-pilsner.kakao.com/messaging/…` (`pilsnerBase`), and LOCO handshakes give a host and port
 per session rather than a fixed one. Hard-coding either is a mistake waiting to happen.
 
-## 2. Registration: the passcode flow
+## 2. Registration: passcode and QR flows
 
-`kakao/auth.go`, `kknet/login.go`.
+`kakao/auth.go`, `kakao/qr.go`, `kknet/login.go`, `kknet/qr.go`.
 
-A new device asks `passcodeLogin/generate` for a code, the user types that code into KakaoTalk on a
-device already signed in, and the new device polls `passcodeLogin/check` until it is approved; the
-answer carries the device's token pair. Two details that are easy to get wrong:
+The passcode flow asks `passcodeLogin/generate` for a code, the user types that code into KakaoTalk on
+a device already signed in, and the new device polls `passcodeLogin/registerDevice` until it is
+approved; `account/login.json` then mints the token pair. Two details that are easy to get wrong:
 
 * the poll response also tells the client **how long to wait** — honour it;
 * the fields that identify the *requesting* device differ from those of the *approving* device; sending
   the approving device's identity is what makes the flow succeed.
 
-QR is the other registration path in the shipped clients (`/qr` endpoints); the bridge implements the
-passcode path because that is the one a headless process can drive from a chat.
+The Android QR flow is implemented by `kakao/qr.go` and driven by `kknet/qr.go`:
+
+* `POST /<agent>/account/qrCodeLogin/generate` sends the complete `device` object. Its response has
+  `url:"/talk/account/qrCodeLogin/info.json?id=…"` and `remainingSeconds`. The QR renderer receives
+  that relative payload **unchanged**; do not prepend a host or decode and rebuild the id. A literal
+  `+` in the base64 id is data, not a query-string space.
+* `POST /<agent>/account/qrCodeLogin/login` sends only `device.uuid` and the challenge `id`.
+  `status:-150` is the pending state. `status:-100` is the main-device passcode stage and carries a
+  four-digit `passcode`; display it once, then keep polling. `status:0` returns `accessToken`,
+  `refreshToken`, `tokenType`, `recipe`, and a nested `user` object with `userId`, `accountId`, and the
+  account display fields. The bridge stores that pair through the same completion and account-dedup
+  path as the passcode flow.
+* `POST /<agent>/account/qrCodeLogin/cancel` abandons an unapproved challenge when login is cancelled
+  or expires. Polling intervals and remaining windows come from the response rather than a fixed
+  timeout.
+
+The account and password are still requested when the configuration requires them: QR generation does
+not need the password, but a registered Android device renews with `login.json` + the password. QR
+re-login therefore reuses the stored credential and rotates the device id instead of asking again.
 
 ## 3. Namespaces: `android` and `win32` are different clients
 
