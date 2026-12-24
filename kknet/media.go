@@ -45,6 +45,14 @@ const maxMediaBytes = 128 << 20
 // convertChatLog turns a Kakao message into Matrix content. It is called by the framework at the
 // point where a Matrix room and an intent exist, which is what uploading media needs.
 func (c *Client) convertChatLog(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, cl loco.ChatLog) (*bridgev2.ConvertedMessage, error) {
+	if cl.Type == loco.MsgContact {
+		return c.convertContact(ctx, portal, intent, cl)
+	}
+	if content, ok := richContentOf(cl); ok {
+		return &bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
+			Type: event.EventMessage, Content: content,
+		}}}, nil
+	}
 	if loco.IsChannelMessageType(cl.Type) {
 		// A card's buttons, header and images are links, so they go across as links (see kknet/card.go).
 		// What cannot cross is a target only KakaoTalk resolves, and the card's own artwork; the message
@@ -421,6 +429,10 @@ func (c *Client) downloadMedia(ctx context.Context, meta *loco.AttachmentMeta) (
 
 // fetchBytes does one bounded GET and reports the body plus whatever content type the CDN claims.
 func (c *Client) fetchBytes(ctx context.Context, url string) (data []byte, served string, err error) {
+	return c.fetchBytesLimit(ctx, url, maxMediaBytes)
+}
+
+func (c *Client) fetchBytesLimit(ctx context.Context, url string, maxBytes int64) (data []byte, served string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, "", err
@@ -443,12 +455,12 @@ func (c *Client) fetchBytes(ctx context.Context, url string) (data []byte, serve
 	if enc := res.Header.Get("content-encoding"); enc != "" && enc != "identity" {
 		return nil, "", fmt.Errorf("kakaocdn sent it with Content-Encoding: %s, which the bridge cannot undo", enc)
 	}
-	data, err = io.ReadAll(io.LimitReader(res.Body, maxMediaBytes+1))
+	data, err = io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("reading from kakaocdn: %w", err)
 	}
-	if len(data) > maxMediaBytes {
-		return nil, "", fmt.Errorf("attachment is larger than the %d MiB the bridge will fetch", maxMediaBytes>>20)
+	if int64(len(data)) > maxBytes {
+		return nil, "", fmt.Errorf("attachment is larger than the %d MiB the bridge will fetch", maxBytes>>20)
 	}
 	return data, res.Header.Get("content-type"), nil
 }

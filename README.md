@@ -34,6 +34,7 @@ passcode or QR flow under [Logging in](#logging-in).
 | text styles (bold, italic, strikethrough, spoilers) | ✅ (Kakao keeps them as ranges beside the plain text) | ✅ the marks in the message's HTML are read and sent as those ranges, so Markdown typed in a Matrix client shows up styled in Kakao |
 | reactions | ✅ read from Kakao, including who reacted — they appear when the bridge next reads that room, because Kakao sends no push for a reaction. Kakao's reactions are mini emoticons, so what is shown is a stand-in by default: the nearest character, with the item behind it travelling with the event. With `network.reaction_images: true` the item's own picture is used as the reaction instead | ❌ not implemented (Kakao's write call has not been measured) |
 | channel and plus messages (a card: a brand's notice, an alimtalk, a `#` search result a friend forwards) | ✅ the text, plus one link per button or header that has a web address. What only KakaoTalk can open, and the card's own artwork, are named in the event's `xyz.kakao.card` and the message says they were left out (Kakao sends a card as an object, `docs/protocol-notes.md` §8b). Info Talk visibility is checked after login and approval is enabled automatically when needed (§8c) | ❌ not implemented |
+| shared profiles, locations, contacts, posts and polls | ✅ native `m.location`/`geo:` locations, readable profile and post/poll snapshots, and complete vCard contact files | ⚠️ inbound snapshots only: no profile opening, board interaction, or Matrix voting |
 | history | ✅ the chat list and its recent messages are bridged on login | — |
 | rooms | 1:1 chats, the self-memo chat, **group chats** (Regular and Team: the name and picture the members gave them, and for a Team Chat the intro the host wrote, which becomes the room topic), **Open Chat rooms** (name, picture, and the room's intro as the topic — Kakao keeps those on the room's Open Link rather than on the chat, and the bridge reads them) | ⚠️ creating a Kakao chat from Matrix is not implemented |
 | group joins and leaves | ✅ as room membership (Kakao sends them as a notice in the reader's language, so the notice text is not bridged) | ⚠️ a Matrix join or leave is not announced in Kakao |
@@ -179,9 +180,11 @@ follows is what their repositories said on 2026-11-05; ask them for their curren
   Android and hooks the running KakaoTalk app, covering Open Chat management, reactions and voice
   calls. A different answer to the same protocol, and a good read for what the app itself will do.
 
-Nothing here is copied from them, and no protocol fact in this repository comes from them: what
-[docs/protocol-notes.md](docs/protocol-notes.md) claims was measured with the account and the
-clients described there.
+The rich-card decoders and converters in `loco/rich.go`, `loco/post.go`, `kknet/rich.go`, and
+`kknet/contact.go` are ported from mooo's MIT-licensed Android observations; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The remaining protocol facts in
+[docs/protocol-notes.md](docs/protocol-notes.md) were measured with the account and clients described
+there.
 
 ## Not affiliated with Kakao
 
@@ -194,4 +197,4 @@ This project was AI-assisted with locally hosted Qwen3.8-Flash-Next.
 
 ## License
 
-AGPL-3.0-or-later. See [LICENSE](LICENSE).
+AGPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -618,6 +618,29 @@ given. Approval answers `{"code":"0000"}`; these responses use `code`, not the u
 posts approval only when it is false. Success is remembered for that login; a failed call is logged
 and retried on reconnect, without preventing message conversion.
 
+### 8d. Shared profiles, locations, contacts, posts and polls
+
+`loco/rich.go`, `loco/post.go`, `kknet/rich.go`, and `kknet/contact.go` implement the read-side
+contracts below. The payload shapes come from owned Android 26.8.2 observations recorded by
+[mooo](https://github.com/frrad/mooo) (MIT; see `THIRD_PARTY_NOTICES.md`); the fixtures in this
+repository use synthetic names, identifiers, and resources. These are snapshots, not interactive
+Matrix actions.
+
+| type | attachment fields read | Matrix representation |
+|---|---|---|
+| 16, location | `lat`, `lng`, `a`, `t`, `c` | `m.location` with a `geo:lat,lng` URI and the title/address as its body |
+| 17, profile | `userId`, `nickName`, `statusMessage` | readable `m.text` with the shared nickname and user id; no profile-opening action is invented |
+| 4, contact | `k`, `name`, `url`, `expire` | the complete vCard uploaded as `contact.vcf`, `text/vcard`, with the contact name as its body |
+| 24, post | `os`, especially `t:1`, `ct`, and the JSON-string `jct` | readable post text; photo and poll counts are summarized, and unrendered objects are named |
+| 14, poll | `voteId`, `subtype:1`, `title`, and `os` poll items (`t:9`, `its[].tt`) | readable title and ordered options; Matrix cannot cast the Kakao vote |
+
+Coordinates must be present, finite, and in geographic range. Contact expiry is milliseconds since
+the Unix epoch, and the resource is limited to 1 MiB locally. The vCard must be one vCard 3.0 document;
+LF and CRLF are accepted without changing the uploaded bytes. Post structured text takes precedence
+over `ct`, and malformed structured content is not hidden by that fallback. Duplicate JSON keys,
+missing required fields, and unverified lifecycle or object forms retain the ordinary notice fallback.
+No profile permit, board URL, thumbnail, or navigation button is turned into a Matrix action.
+
 ## 12. Reactions
 
 `kakao/reactions.go`, `kknet/reactions.go`.

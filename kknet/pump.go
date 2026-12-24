@@ -1338,6 +1338,9 @@ func (c *Client) handleReadMarker(ctx context.Context, log zerolog.Logger, f loc
 // no media to carry: text maps straight across, and any other type becomes a notice that says what the
 // message was instead of pretending to be text. Media itself is handled in media.go.
 func convertedContentOf(cl loco.ChatLog) *event.MessageEventContent {
+	if content, ok := richContentOf(cl); ok {
+		return content
+	}
 	if loco.IsChannelMessageType(cl.Type) {
 		content, _ := channelContentOf(cl) // this path has no place for the card's own extra
 		return content
